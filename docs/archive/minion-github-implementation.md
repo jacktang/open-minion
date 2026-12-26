@@ -1,3 +1,5 @@
+> **Archived 2026-12-26. Superseded by [PRD](../minion-prd.md) and [DESIGN](../DESIGN.md).** Kept for reference; its stack and scope are out of date.
+
 # Minion — GitHub-Based Implementation Blueprint
 
 **Version:** 0.1  

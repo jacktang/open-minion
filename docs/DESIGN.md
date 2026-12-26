@@ -1,0 +1,287 @@
+# Open Minion: MVP Design
+
+**Version:** 0.2 · **Date:** 2026-12-26 · **Status:** Proposed
+**Requirements:** [PRD](minion-prd.md)
+
+## 1. Scope
+
+One team, one Python repository. A developer submits a GitHub Issue from the CLI and gets back a draft pull request with check results, or a clear reason why not.
+
+Outside the MVP: web UI, REST API, multiple repositories, multiple tenants, review-comment fixes, results from other CI workflows, and merge or deploy.
+
+## 2. Stack
+
+| Concern | Choice |
+|---|---|
+| Language | Python 3.12+, managed with `uv` |
+| CLI | Typer |
+| Agent | Pydantic AI + Pydantic AI Harness (`FileSystem`, no shell) |
+| Verification | A GitHub Actions workflow in the pilot repository |
+| Durable workflow | Temporal (`TemporalDurability`) |
+| Task records | DuckDB 2.0 |
+| Telemetry | Logfire |
+| Delivery | GitHub App |
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+    CLI[minion CLI] -->|start, update, query| T[Temporal service]
+    T <--> W[Worker: workflow and activities]
+    W -->|model calls| M[Model provider]
+    W -->|read and edit files| C[Task checkout]
+    W -->|push minion branch| G[GitHub]
+    G -->|push event| A[Actions: minion-verify]
+    A -->|results and logs| W
+    W -->|open draft PR| G
+    W -->|write| D[(DuckDB)]
+    CLI -.->|read only| D
+```
+
+There are two processes of our own: the CLI and one worker. The CLI talks to Temporal directly, so the MVP needs no API server.
+
+**Trust boundary.** The worker holds the model and GitHub credentials and **never executes repository code**. The agent has file tools only. Repository code runs on a GitHub-hosted runner, with a read-only token and no secrets.
+
+**What this gives up.** The agent cannot run code while it works; it learns of a failure only after a push, minutes later. The runner has internet access, and agent-written code runs there before anyone reviews it (§10). Each attempt uses Actions minutes.
+
+## 4. CLI
+
+| Command | Effect |
+|---|---|
+| `minion worker` | Run the worker |
+| `minion run ISSUE_URL [--plan] [--investigate]` | Start a task and print its ID |
+| `minion list` | Recent tasks and states |
+| `minion status TASK_ID` | State, checks, cost, PR link |
+| `minion logs TASK_ID` | Event timeline |
+| `minion plan TASK_ID` | Show the plan |
+| `minion approve TASK_ID` / `reject TASK_ID --reason` | Decide on a plan |
+| `minion cancel TASK_ID` | Stop the task and cancel its workflow runs |
+| `minion stats` | Outcomes, merge rate, cost |
+
+`--plan` waits for approval before any code changes. `--investigate` returns a written report and opens no PR.
+
+## 5. Task lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> PREPARING
+    PREPARING --> PLANNING
+    PLANNING --> AWAITING_APPROVAL: --plan
+    AWAITING_APPROVAL --> EXECUTING: approve
+    AWAITING_APPROVAL --> REJECTED: reject
+    AWAITING_APPROVAL --> EXPIRED: 7 days
+    PLANNING --> EXECUTING
+    PLANNING --> COMPLETED: --investigate
+    EXECUTING --> VERIFYING
+    VERIFYING --> REPAIRING: check failed
+    REPAIRING --> VERIFYING
+    VERIFYING --> PUBLISHING: all required checks pass
+    PUBLISHING --> COMPLETED: draft PR open
+```
+
+Terminal states are `COMPLETED`, `REJECTED`, `EXPIRED`, `BLOCKED`, `FAILED` and `CANCELLED`. Any active state can end in the last three.
+
+- `BLOCKED`: a person must change something (checks already fail on the base commit, budget spent, repair limit reached, forbidden path edited). There is no resume in the MVP; fix the cause and run again.
+- `FAILED`: an infrastructure or program error that retries did not clear.
+- `COMPLETED` means the deliverable exists. It does not mean merged.
+
+## 6. Workflow
+
+One Temporal workflow per task. The workflow ID is `minion/{owner}/{repo}/{issue}`, with conflict policy `FAIL`, so one issue cannot have two active tasks. The task ID adds a short run suffix.
+
+1. **Prepare.** Read the issue, pin the base commit SHA, clone it into a task directory with git hooks disabled, and load `.minion/config.yaml` from that commit.
+2. **Baseline.** Push `minion/{task-id}` at the base SHA and wait for the verify workflow. Stop as `BLOCKED` if it fails or does not start.
+3. **Plan.** A separate planner agent returns a typed `Plan` (summary, files, risks, tests). It has read and search tools only.
+4. **Approval** (with `--plan`). Wait. Nothing is running meanwhile.
+5. **Execute.** The coding agent edits files in the checkout.
+6. **Push.** The worker rejects forbidden paths **before** pushing, then commits and pushes the branch.
+7. **Verify.** Poll the run for that exact commit SHA. Read step results and, on failure, the job logs.
+8. **Repair.** Give the agent the plan and the end of the failing log, then push again. At most two repairs.
+9. **Publish.** When the run passes, open a draft PR for the verified commit.
+10. **Clean up.** Cancel active runs and delete the checkout. Delete the branch if no PR was opened.
+
+Approve and reject are Temporal **updates**, which refuse the request unless the task is waiting. `status` uses a **query**.
+
+### Agent wiring
+
+```python
+@dataclass
+class TaskCheckout(AbstractCapability):
+    """Gives a run the checkout of its task, and nothing outside `base`."""
+    base: str = ""
+    id: str | None = "task_checkout"
+
+    def get_workspace(self, ctx, *, ref):
+        if ref is None or ref.provider != "local":
+            return None
+        if Path(self.base).resolve() not in Path(ref.id).resolve().parents:
+            return None
+        return LocalWorkspaceBackend(ref.id)
+
+coder = Agent(
+    MODEL,
+    name="minion_coder",  # must stay stable: Temporal activity names use it
+    capabilities=[
+        TaskCheckout(base=CHECKOUTS),
+        FileSystem(tools=["read_file", "write_file", "edit_file",
+                          "list_directory", "search_files", "find_files"],
+                   read_only_patterns=["**/.git", "**/.github", "**/.minion",
+                                       "**/.env", "**/.env.*", "*.pem", "*.key"]),
+        TemporalDurability(),
+    ],
+)
+
+# Inside the workflow; an earlier activity cloned the repository.
+result = await coder.run(
+    prompt,
+    workspace=WorkspaceRef(provider="local", id=checkout_dir),
+    usage_limits=UsageLimits(cost_limit=remaining_usd, request_limit=50),
+)
+```
+
+In a plain (non-Temporal) run with `pydantic-ai-harness` 1.0.0, writes to `.git/` and outside the checkout were refused. The agent also constructs with `TemporalDurability`, but the full workflow has not been run. `LocalWorkspaceBackend` itself isolates nothing, so never add `Shell` or `Coder` to this agent. Repository text such as `AGENTS.md` goes into the prompt as untrusted content.
+
+### Temporal rules
+
+- Keep I/O in activities. Workflow code must be deterministic.
+- Payloads are limited to 2 MB by default, and workflow history is limited too. Each model call carries the run's message history, so configure compaction and external payload storage (or a compressing codec), and test a long run. Pass file paths for patches and logs.
+- Activities default to 60 seconds in the Pydantic AI integration. Set longer timeouts for model calls.
+- Wait for Actions with a workflow timer and a short polling activity, not one long activity.
+- Activities can be retried. Pushing and publishing must check for an existing commit, branch and PR first.
+- Do not retry budget, policy or input errors.
+
+## 7. Verification
+
+The agent's own claim of success is ignored. Only the verify workflow's result for the pushed commit counts.
+
+```yaml
+# .github/workflows/minion-verify.yml (added by a person, before the pilot)
+name: minion-verify
+on:
+  push:
+    branches: ["minion/**"]
+permissions:
+  contents: read
+concurrency:
+  group: minion-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"   # adjust to the pilot repository
+      - name: format
+        run: ruff format --check .
+      - name: lint
+        if: ${{ !cancelled() }}
+        run: ruff check .
+      - name: unit
+        if: ${{ !cancelled() }}
+        run: pytest -q
+```
+
+- A patch that touches `.github/` or `.minion/` is rejected. The workflow file therefore stays as it was at the base commit.
+- Changes to tests, `conftest.py`, `pyproject.toml`, lock files or `Makefile` are listed at the top of the PR, as are edits to `AGENTS.md` or `CLAUDE.md`.
+- Each required step is recorded as `PASS`, `FAIL` or `NOT_RUN`. A skipped or missing step is not a pass.
+
+**Limit:** tests run code that the patch can change, so this gate catches mistakes and obvious shortcuts, not a deliberately deceptive patch. Human review remains required.
+
+## 8. Repository configuration
+
+```yaml
+# .minion/config.yaml
+version: 1
+verify:
+  workflow: minion-verify.yml
+  required_steps: [format, lint, unit]
+limits:
+  max_cost_usd: 5        # starting guess; tune in the prototype
+  max_minutes: 45
+  max_repairs: 2
+```
+
+Repository guidance goes in `AGENTS.md`. The agent cannot run a package manager, so tasks that add or upgrade dependencies stay outside the MVP.
+
+## 9. Data
+
+Temporal holds workflow state. DuckDB holds the records used by the CLI after and during a run.
+
+| Table | Key columns |
+|---|---|
+| `tasks` | id, issue_url, base_sha, mode, state, reason, pr_url, pr_outcome, created_by, timestamps |
+| `events` | task_id, seq, type, actor, payload, at |
+| `checks` | task_id, attempt, step, status, commit_sha, run_url, log_path |
+| `usage` | task_id, run, model, input_tokens, output_tokens, cost_usd |
+
+Logs are files under `~/.minion/artifacts/{task_id}/`.
+
+**Concurrency.** Only the worker writes. A writer blocks readers and a reader blocks the writer, so both sides open the file briefly, close it at once, and retry on a lock. The worker also serializes its own writes, and inserts use unique keys because activities retry. This assumes one worker and a CLI on the same machine. Move to Quack or PostgreSQL before adding either a second worker or remote users.
+
+## 10. Security
+
+| Risk | Control |
+|---|---|
+| Prompt injection from the issue or repository | File tools only; no secrets on the runner; tasks are started and approved only through authenticated Temporal access |
+| Credential theft | Credentials stay on the worker, which runs no repository code |
+| App pushes outside its branches | Rulesets (below); the app never merges |
+| Agent-written code reads CI secrets on push or PR | **Required before the pilot** (below) |
+| Agent-written code sends source code out from the runner | Accepted for a trusted team's repository; not suitable for untrusted input |
+| Runaway cost or time | Cost, request and wall-clock limits; `cost_limit` needs price data for the model, so refuse models without it |
+| Source code in telemetry | Logfire instrumentation with `include_content=False` |
+
+**Rulesets.** Target all branches except `minion/**` and restrict creations, updates and deletions. Give bypass to the human roles or teams that push today, not to the app. Add a similar rule for tags, and check the effect on the team's normal pushes.
+
+**CI secrets.** Every push to `minion/**` can run code the agent wrote, before any review. Before the pilot, check **every** workflow that a push or PR from these branches can trigger: none may receive secrets or a write token unless it is held behind required reviewers. Set the repository's default `GITHUB_TOKEN` permission to read only. Do not use self-hosted runners for these branches.
+
+**Temporal access.** Temporal history holds issue text and source code, and anyone who can reach the namespace can start or approve tasks. Require authentication on any shared or cloud deployment.
+
+GitHub App permissions: Contents read and write, Pull requests read and write, Issues read, Actions read and write (to cancel runs). Do **not** grant Workflows, so the app cannot change workflow files.
+
+Source code and issue text are sent to the model provider. Confirm that this is allowed for the pilot repository.
+
+## 11. Layout
+
+```text
+minion/
+  cli.py          # Typer commands
+  worker.py       # Temporal worker
+  workflow.py     # lifecycle
+  activities.py   # I/O steps
+  agents.py       # planner and coder
+  checkout.py     # clone, path checks, commit
+  verify.py       # wait for the workflow run, read logs
+  github.py       # issue, push, cancel, draft PR
+  config.py       # .minion/config.yaml
+  store.py        # DuckDB
+tests/
+```
+
+`agents.py` is the only module that imports the agent libraries, and `verify.py` the only one that knows about Actions, so either can be replaced.
+
+## 12. Build order
+
+| Step | Done when |
+|---|---|
+| 0. Prototype script on about 10 past issues, no Temporal | We know how often the patch passes checks and would be merged |
+| 1. Verify workflow and result reading | A known good patch passes and a known bad one fails |
+| 2. Temporal workflow and CLI | A killed worker resumes; cancel leaves no run active |
+| 3. GitHub delivery | A real issue becomes a draft PR |
+| 4. Pilot | Merge rate, unreverted merges and cost are reported |
+
+Test in the prototype: how long one push-to-result cycle takes, and whether two repairs are enough without local test runs.
+
+**Later:** add E2B if the agent needs to run code while it works, or for untrusted repositories.
+
+## 13. Open questions
+
+1. Which repository is the pilot?
+2. What merge rate counts as success? Proposed starting point: 50%.
+3. Temporal Cloud or self-hosted? Local development uses `temporal server start-dev`.
+4. Which model provider is approved?
