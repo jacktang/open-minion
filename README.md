@@ -29,117 +29,55 @@ Open Minion provides the factory infrastructure around coding agents, rather tha
 
 ## Core principles
 
-1. **Agent-agnostic orchestration** — Separate the factory workflow from the underlying coding agent and model provider.
-2. **Isolated execution** — Run code inside disposable, isolated sandboxes.
+1. **Replaceable parts** — Keep the factory workflow separate from the agent library, sandbox and model provider.
+2. **Isolated execution** — Run repository code only in disposable environments, never on the worker.
 3. **Deterministic validation** — Use tests, linters, type checks, and policy checks as quality gates.
 4. **Human-in-the-loop** — Require approval for privileged or high-impact operations.
 5. **Observable by default** — Capture execution traces, costs, failures, and workflow events.
-6. **Lightweight architecture** — Avoid unnecessary infrastructure and distributed-system complexity in the MVP.
+6. **Lightweight architecture** — Add infrastructure only for a clear need; the MVP runs a CLI, one worker and Temporal.
 7. **Auditable delivery** — Maintain a traceable history of tasks, attempts, decisions, and GitHub operations.
 
 
 
 ---
 
-## Key capabilities
+## MVP
 
-### 1. Task-driven development
+One team, one Python repository, driven from the command line:
 
-Convert an engineering request into a managed development task.
+```text
+minion run https://github.com/OWNER/REPO/issues/123 --plan
+minion plan TASK_ID
+minion approve TASK_ID
+minion status TASK_ID
+```
 
-- Create and track tasks.
-- Associate tasks with GitHub repositories.
-- Maintain task status and execution history.
-- Support retries and bounded repair attempts.
-- Preserve task context across execution stages.
+*These commands describe the planned interface. They are not implemented yet.*
 
-### 2. Factory Agent orchestration
+- Plans first, with optional approval.
+- Edits code with file tools only; the worker never runs repository code.
+- Verifies each pushed commit with a GitHub Actions workflow that holds no secrets.
+- Makes at most two repair attempts.
+- Opens a **draft** pull request with the check results. It never merges.
 
-Coordinate AI agents through structured workflows.
+A web UI and multi-repository support come later.
 
-- Agent execution and tool management.
-- Task planning and implementation.
-- Context and artifact management.
-- Execution limits and retry policies.
-- Structured outputs and validation results.
+## Stack
 
-### 3. Isolated development environments
+| Concern | Choice |
+|---|---|
+| Language | Python |
+| Agent | Pydantic AI and Pydantic AI Harness |
+| Verification | GitHub Actions (E2B sandbox later) |
+| Durable workflow | Temporal |
+| Task records | DuckDB 2.0 |
+| Observability | Logfire |
+| Delivery | GitHub |
 
-Use E2B to provide isolated environments for coding agents.
+## Documentation
 
-- Create disposable sandbox sessions.
-- Clone and inspect repositories.
-- Modify source code.
-- Execute builds and tests.
-- Collect patches and execution artifacts.
-- Terminate or clean up sandboxes after completion.
-
-Supported deployment profiles are intended to include:
-
-- E2B Cloud.
-- E2B Embed / self-hosted deployment where supported.
-- Local development environments.
-
-### 4. Automated quality gates
-
-Code generation alone is not sufficient.
-
-Open Minion is designed to validate generated changes using deterministic engineering checks:
-
-- Unit and integration tests.
-- Linting and formatting.
-- Static analysis.
-- Type checking.
-- Build verification.
-- Configurable project-specific validation.
-
-Failed checks can trigger a bounded repair cycle. Validation results remain associated with the task.
-
-### 5. GitHub delivery
-
-Connect agent execution to the existing software development workflow.
-
-- Create feature branches.
-- Commit generated changes.
-- Publish patches.
-- Create draft pull requests.
-- Attach validation results and execution summaries.
-
-**Autonomous merging is not enabled by default.** Pull requests remain subject to normal engineering review and repository protection rules.
-
-### 6. Observability and cost tracking
-
-Use Logfire and OpenTelemetry to make agent execution observable.
-
-Capture:
-
-- Agent and model execution traces.
-- Tool calls and failures.
-- Sandbox lifecycle events.
-- Task duration and retries.
-- Token usage and estimated costs.
-- Validation outcomes.
-
-Keep high-volume telemetry outside the operational database.
-
-
-
----
-
-## Design philosophy
-
-Open Minion is not intended to become another heavyweight workflow platform.
-
-The initial goal is to combine a small number of focused technologies:
-
-- PydanticAI for agent capabilities.
-- Pydantic AI Harness for structured execution.
-- E2B for isolated environments.
-- DuckDB for lightweight operational persistence.
-- Logfire for observability.
-- GitHub for engineering collaboration and delivery.
-
-The factory should remain understandable, extensible, and easy to run.
+- [Product requirements](docs/minion-prd.md)
+- [Design](docs/DESIGN.md)
 
 ---
 
@@ -161,7 +99,7 @@ Contribution guidelines will be added as the project matures.
 
 ## License
 
-[MIT]
+[MIT](LICENSE)
 
 ---
 
