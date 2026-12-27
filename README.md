@@ -52,7 +52,7 @@ minion approve TASK_ID
 minion status TASK_ID
 ```
 
-*These commands describe the planned interface. They are not implemented yet.*
+*The MVP is implemented and tested against a stand-in GitHub. It has not yet run against a real repository or model.*
 
 - Plans first, with optional approval.
 - Edits code with file tools only; the worker never runs repository code.
@@ -78,6 +78,38 @@ A web UI and multi-repository support come later.
 
 - [Product requirements](docs/minion-prd.md)
 - [Design](docs/DESIGN.md)
+
+---
+
+## Getting started
+
+Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git and the [Temporal CLI](https://docs.temporal.io/cli).
+
+**Prepare the pilot repository** (commit to its default branch):
+
+1. Add `.minion/config.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
+2. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
+
+**Credentials.** Set `ANTHROPIC_API_KEY` (or your provider's key) and one of:
+
+- a GitHub App: `MINION_GITHUB_APP_ID` and `MINION_GITHUB_APP_KEY` (path to the private key), with Contents, Pull requests and Actions read and write, and Issues read; or
+- `MINION_GITHUB_TOKEN`, a fine-grained token for that one repository with the same permissions, for a trial.
+
+**Run**, in three terminals:
+
+```bash
+temporal server start-dev --db-filename temporal.db
+uv run minion worker
+uv run minion run https://github.com/OWNER/REPO/issues/123 --plan
+```
+
+| Setting | Default |
+|---|---|
+| `MINION_MODEL` | `anthropic:claude-sonnet-5-6` |
+| `MINION_HOME` | `~/.minion` |
+| `TEMPORAL_ADDRESS` | `localhost:7233` |
+
+**Develop:** `uv run ruff format --check . && uv run ruff check . && uv run pytest`. The end-to-end tests are skipped unless `temporal` is on `PATH` or `TEMPORAL_BIN` is set.
 
 ---
 

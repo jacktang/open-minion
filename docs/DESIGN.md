@@ -145,7 +145,8 @@ In a plain (non-Temporal) run with `pydantic-ai-harness` 1.0.0, writes to `.git/
 
 - Keep I/O in activities. Workflow code must be deterministic.
 - Payloads are limited to 2 MB by default, and workflow history is limited too. Each model call carries the run's message history, so configure compaction and external payload storage (or a compressing codec), and test a long run. Pass file paths for patches and logs.
-- Activities default to 60 seconds in the Pydantic AI integration. Set longer timeouts for model calls.
+- Model calls get 10 minutes and four attempts. Payloads are compressed, and old tool results are cleared from the history. External payload storage is not configured; add it if long runs still hit the size limit.
+- Activities that write to git or GitHub are waited for on cancel, so that cleanup sees their effect.
 - Wait for Actions with a workflow timer and a short polling activity, not one long activity.
 - Activities can be retried. Pushing and publishing must check for an existing commit, branch and PR first.
 - Do not retry budget, policy or input errors.
