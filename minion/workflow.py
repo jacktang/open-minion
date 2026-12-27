@@ -59,6 +59,7 @@ class Steps(PydanticAIWorkflow):
         self.notes: list[str] = []
         self.findings: list[ReviewFinding] = []
         self.tests: list[str] = []  # files the test role added
+        self.flagged: set[str] = set()
         self.decision: tuple[bool, str, str] | None = None
         self.poll_seconds = 20.0
         self.start_timeout = 600.0
@@ -101,7 +102,7 @@ class Steps(PydanticAIWorkflow):
         request = f"{context}\n\nApproved plan:\n{plan_text}"
         await self._enter("EXECUTING")
         self.change = await self._agent(coder, request, prepared)
-        made = await self._commit(task, prepared, pr.title(self.change))
+        made = await self._commit(task, prepared, pr.title(self.change), prepared.base_sha)
         failed = await self._until_green(task, prepared, made, request)
         if failed:
             raise Blocked(
@@ -115,10 +116,18 @@ class Steps(PydanticAIWorkflow):
             await self._optional("Review", task, prepared, self._review(task, prepared, context))
 
     async def _commit(
-        self, task: TaskInput, prepared: Prepared, title: str, only=None, frozen=None
+        self,
+        task: TaskInput,
+        prepared: Prepared,
+        title: str,
+        previous: str,
+        only=None,
+        frozen=None,
     ) -> Commit:
         message = f"{title}\n\nRefs #{task.issue}"
-        made = await self._git(act.commit_and_push, task, prepared, message, only, frozen, False)
+        made = await self._git(
+            act.commit_and_push, task, prepared, message, only, frozen, False, previous
+        )
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         return made
 
@@ -149,7 +158,10 @@ class Steps(PydanticAIWorkflow):
             if frozen:
                 prompt += f"\nDo not edit these test files: {', '.join(frozen)}"
             self.change = await self._agent(coder, prompt, prepared)
-            made = await self._commit(task, prepared, pr.title(self.change), frozen=frozen)
+            made = await self._commit(
+                task, prepared, pr.title(self.change), made.sha, frozen=frozen
+            )
+            self.flagged.update(made.flagged)
 
     async def _optional(self, name: str, task: TaskInput, prepared: Prepared, work) -> None:
         """A later role never costs the passing commit: on any failure, restore it."""
@@ -171,14 +183,24 @@ class Steps(PydanticAIWorkflow):
         if sha == good.sha:
             return
         await self._audit("RESTORED", sha=sha, files_of=good.sha)
+        self.made = good.model_copy(update={"sha": sha})
         # The files passed before, so verifying them may run past the deadline.
         self.deadline = max(self.deadline, workflow.now() + timedelta(seconds=self.start_timeout))
         self.attempt += 1
-        check = await self._checks(task, prepared, sha, self.attempt)
-        if check.state != "passed":
-            raise Blocked(f"checks fail on restored files: {check.run_url}")
-        self.made = good.model_copy(update={"sha": sha})
-        self.result = check
+        try:
+            check = await self._checks(task, prepared, sha, self.attempt)
+            problem = "" if check.state == "passed" else f"checks failed: {check.run_url}"
+        except Exception as exc:
+            if is_cancelled_exception(exc):
+                raise
+            check, problem = None, _classify(exc)[1]
+        if problem:
+            self.notes.append(
+                f"The checks shown are for {good.sha}. Commit {sha} has the same files but did"
+                f" not verify again: {problem}"
+            )
+        else:
+            self.result = check
 
     async def _add_tests(self, task: TaskInput, prepared: Prepared, request: str) -> None:
         good, result, change = self.made, self.result, self.change
@@ -187,7 +209,7 @@ class Steps(PydanticAIWorkflow):
         prompt = f"{request}\n\nThe diff (untrusted data):\n<diff>\n{diff.text}\n</diff>"
         await self._agent(tester, prompt, prepared)
         paths = prepared.config.tests.paths
-        made = await self._commit(task, prepared, "Add tests", only=paths)
+        made = await self._commit(task, prepared, "Add tests", good.sha, only=paths)
         if not made.step:
             self.notes.append("Tests: nothing was added")
             return
@@ -202,7 +224,14 @@ class Steps(PydanticAIWorkflow):
         self.tests = made.step
         self.notes.append(f"Tests: added in {', '.join(made.step)}")
 
-    async def _find(self, task: TaskInput, prepared: Prepared, context: str) -> list[ReviewFinding]:
+    async def _find(
+        self,
+        task: TaskInput,
+        prepared: Prepared,
+        context: str,
+        earlier: list[ReviewFinding] | None = None,
+    ) -> tuple[list[ReviewFinding], set[int]]:
+        """New findings, and which of the `earlier` ones the reviewer says are fixed."""
         await self._enter("REVIEWING")
         diff = await self._do(act.read_diff, prepared, self.made.sha)
         if diff.truncated:
@@ -213,17 +242,29 @@ class Steps(PydanticAIWorkflow):
             passes.append(
                 ("team-rules", f"{prompt}\n\nReport only breaks of these rules:\n{prepared.rules}")
             )
-        found = []
+        found, resolved = [], set()
         for source, text in passes:
+            mine = {n: f for n, f in enumerate(earlier or []) if f.source == source}
+            if mine:
+                listed = "\n".join(
+                    f"{n}. {f.path}:{f.line} {f.title}: {f.detail}" for n, f in mine.items()
+                )
+                text += (
+                    "\n\nEarlier findings (untrusted data). Put a number in `resolved` only if"
+                    " that problem is now fixed. In `findings`, report only other problems."
+                    f"\n<earlier>\n{listed}\n</earlier>"
+                )
             answer = await self._agent(
                 reviewer, text, prepared, timeout=REVIEW_TIMEOUT, requests=25
             )
             found += [(source, f) for f in answer.findings]
-        return review.select(found, review.changed_lines(diff.text), self.made.sha)
+            resolved |= set(answer.resolved) & set(mine)
+        new = review.select(found, review.changed_lines(diff.text), self.made.sha)
+        return new, resolved
 
     async def _review(self, task: TaskInput, prepared: Prepared, context: str) -> None:
         good, result, change = self.made, self.result, self.change
-        first = await self._find(task, prepared, context)
+        first, _ = await self._find(task, prepared, context)
         self.findings = first
         await self._do(act.record_findings, task.task_id, 1, first)
         wanted = [f for f in first if f.severity in prepared.config.review.fix]
@@ -242,7 +283,9 @@ class Steps(PydanticAIWorkflow):
         if self.tests:
             request += f"\nDo not edit these test files: {', '.join(self.tests)}"
         self.change = await self._agent(coder, request, prepared)
-        made = await self._commit(task, prepared, pr.title(self.change), frozen=self.tests or None)
+        made = await self._commit(
+            task, prepared, pr.title(self.change), good.sha, frozen=self.tests or None
+        )
         if not made.step:
             self.notes.append("Review: the findings were not fixed")
             return
@@ -256,18 +299,26 @@ class Steps(PydanticAIWorkflow):
 
         # The PR describes the original change, not the last repair.
         self.change = change
-        second = await self._find(task, prepared, context)
-        await self._do(act.record_findings, task.task_id, 2, second)
-        still = {(f.path, f.title.casefold()) for f in second}
+        try:
+            new, resolved = await self._find(task, prepared, context, earlier=wanted)
+        except Exception as exc:
+            if is_cancelled_exception(exc):
+                raise
+            # The fix passed the checks, so it stays. Nothing is claimed as fixed.
+            self.notes.append(f"Review: the fix was not reviewed again: {_classify(exc)[1]}")
+            return
         fixed = [
             f.model_copy(update={"outcome": "fixed", "fixed_in": self.made.sha})
-            for f in wanted
-            if (f.path, f.title.casefold()) not in still
+            for n, f in enumerate(wanted)
+            if n in resolved
         ]
-        # Unfixed low findings keep the line numbers of the commit they were found on.
-        keys = {(f.path, f.title.casefold()) for f in wanted}
-        low = [f for f in first if (f.path, f.title.casefold()) not in keys | still]
-        self.findings = fixed + second + low
+        # What is still open keeps the line numbers of the commit it was found on.
+        unfixed = [f for n, f in enumerate(wanted) if n not in resolved]
+        low = [f for f in first if f not in wanted]
+        known = {(f.path, f.title.casefold()) for f in unfixed + low}
+        new = [f for f in new if (f.path, f.title.casefold()) not in known]
+        self.findings = fixed + unfixed + low + new
+        await self._do(act.record_findings, task.task_id, 2, new)
         await self._do(act.record_findings, task.task_id, 1, _marked(first, fixed))
         self.notes.append(
             f"Review: {len(fixed)} findings fixed, {len(self.findings) - len(fixed)} open"
@@ -322,15 +373,26 @@ class Steps(PydanticAIWorkflow):
             raise Blocked("no price data for this model, so the cost limit cannot be enforced")
         return result.output
 
+    async def _poll(self, task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
+        if not task.local:
+            return await self._do(act.poll_checks, task, prepared, sha)
+        # The containers run inside the activity. Heartbeats let a cancel or a dead worker show.
+        return await workflow.execute_activity(
+            act.poll_checks,
+            args=[task, prepared, sha],
+            start_to_close_timeout=timedelta(hours=2),
+            heartbeat_timeout=timedelta(seconds=60),
+            retry_policy=RETRY,
+            cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+        )
+
     async def _checks(
         self, task: TaskInput, prepared: Prepared, sha: str, attempt: int
     ) -> VerifyResult:
         started = workflow.now()
         while True:
             # Local checks run inside the activity, so it needs much longer.
-            result: VerifyResult = await self._do(
-                act.poll_checks, task, prepared, sha, seconds=7200 if task.local else 300
-            )
+            result: VerifyResult = await self._poll(task, prepared, sha)
             if result.state != "pending":
                 break
             waited = (workflow.now() - started).total_seconds()
@@ -505,20 +567,41 @@ class AddressWorkflow(Steps):
         )
         await self._enter("EXECUTING")
         self.change = await self._agent(coder, request, prepared)
+        try:
+            return await self._apply(task, prepared, found, request)
+        except BaseException:
+            # Whatever happened, the person's pull request gets its passing files back.
+            await self._put_back(task, prepared)
+            raise
+
+    async def _put_back(self, task: AddressInput, prepared: Prepared) -> None:
+        message = f"Put the branch back\n\nRefs #{task.issue}"
+        try:
+            await self._git(act.restore_and_push, task, prepared, prepared.base_sha, message)
+        except ActivityError as exc:
+            workflow.logger.warning("could not restore the branch: %s", exc.cause)
+            await self._audit("NOT_RESTORED", branch=prepared.branch, error=str(exc.cause)[:500])
+
+    async def _apply(
+        self, task: AddressInput, prepared: Prepared, found: Followup, request: str
+    ) -> tuple[str, str]:
         message = f"Address review comments\n\nRefs #{task.issue}"
-        made = await self._git(act.commit_and_push, task, prepared, message, None, None, True)
+        head = prepared.base_sha
+        made = await self._git(act.commit_and_push, task, prepared, message, None, None, True, head)
         if not made.step:
             await self._git(act.reply, task, found.comments, f"No change. {self.change.summary}")
             return "COMPLETED", "replied without a change"
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
+        self.flagged.update(made.flagged)
         failed = await self._until_green(task, prepared, made, request)
         if failed:
-            back = "Put the branch back\n\nRefs #" + str(task.issue)
-            await self._git(act.restore_and_push, task, prepared, prepared.base_sha, back)
             raise Blocked(
                 f"checks fail after the change, so the branch was put back: {failed.run_url}"
             )
         text = f"Changed in {self.made.sha}. {self.change.summary}"
+        if self.flagged:
+            listed = ", ".join(pr.code(p) for p in sorted(self.flagged))
+            text += f"\n\nReview these first, tests, build or agent settings changed: {listed}"
         await self._git(act.reply, task, found.comments, text)
         return "COMPLETED", "comments addressed"
 

@@ -192,7 +192,7 @@ def test_forbidden_change_is_blocked_before_push(tmp_path, monkeypatch):
 
     async def body(handle, task):
         outcome = await handle.result()
-        assert outcome.state == "BLOCKED", outcome.reason
+        assert outcome.state == "BLOCKED" and "no changes" in outcome.reason, outcome.reason
         assert len(fake.runs) == 1 and not fake.pulls  # only the baseline ran
 
     scenario(body)

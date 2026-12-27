@@ -17,7 +17,9 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if "files" in fields:
         return done(summary="Fix add", files=["calc.py"], risks=["none"], tests=["test_add"])
     if "findings" in fields and "suggested_next_steps" not in fields:
-        return done(findings=_review(prompt))
+        # Without a verdict nothing counts as fixed.
+        resolved = [0] if "# checked" in prompt and "noverdict" not in prompt else []
+        return done(findings=_review(prompt), resolved=resolved)
     if "findings" in fields:
         return done(summary="add subtracts", findings=["calc.py"], suggested_next_steps=["fix"])
     if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):

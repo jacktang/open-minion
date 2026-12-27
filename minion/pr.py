@@ -10,7 +10,7 @@ _CLOSING = re.compile(
 
 
 def quiet(text: str) -> str:
-    text = text.replace("@", "@\u200b")
+    text = text.replace("@", "@\u200b").replace("<!--", "<!\u200b--")
     return _CLOSING.sub(lambda m: f"{m[1]}{m[2]}issue ", text)
 
 

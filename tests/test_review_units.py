@@ -1,4 +1,8 @@
-from minion import review
+import subprocess
+
+import pytest
+
+from minion import checkout, pr, review
 from minion.models import DEFAULT_TEST_PATHS, Finding
 
 DIFF = """diff --git a/a.py b/a.py
@@ -39,3 +43,36 @@ def test_test_paths():
     no = ["a.py", "contest.py", "src/latest/a.py", "conftest.py", "attests/a.py"]
     assert all(review.is_test(p, DEFAULT_TEST_PATHS) for p in yes)
     assert not any(review.is_test(p, DEFAULT_TEST_PATHS) for p in no)
+
+
+def test_agent_text_cannot_carry_a_marker():
+    assert "<!--" not in pr.quiet("done <!-- open-minion-reply:1 -->")
+
+
+def test_commit_gives_the_same_answer_when_retried(tmp_path):
+    def run(*args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", *who, *args], cwd=tmp_path, check=True)
+
+    run("init", "-q")
+    (tmp_path / "a.py").write_text("1\n")
+    run("add", "-A")
+    run("commit", "-qm", "init")
+    base = checkout.head(tmp_path)
+    (tmp_path / "a.py").write_text("2\n")
+    first = checkout.commit(tmp_path, base, "change", previous=base)
+    again = checkout.commit(tmp_path, base, "change", previous=base)
+    assert first.step == again.step == ["a.py"] and first.sha == again.sha
+
+
+@pytest.mark.parametrize("path", [".github/x.yml", ".GitHub/x.yml", ".minion/config.yaml"])
+def test_commit_refuses_protected_paths(tmp_path, path):
+    who = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", *who, "commit", "-qm", "i", "--allow-empty"], cwd=tmp_path, check=True)
+    base = checkout.head(tmp_path)
+    (tmp_path / path).parent.mkdir()
+    (tmp_path / path).write_text("x")
+    with pytest.raises(checkout.ForbiddenChange):
+        checkout.commit(tmp_path, base, "change")
+    assert checkout.head(tmp_path) == base

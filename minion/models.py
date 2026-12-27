@@ -139,6 +139,8 @@ class Finding(BaseModel):
 
 class Findings(BaseModel):
     findings: list[Finding]
+    resolved: list[int] = []  # numbers of earlier findings that are now fixed
+    resolved: list[int] = []  # numbers of earlier findings that are now fixed
 
 
 class ReviewFinding(Finding):

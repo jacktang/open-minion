@@ -159,11 +159,13 @@ def commit(
     only: list[str] | None = None,
     frozen: list[str] | None = None,
     allow_empty: bool = False,
+    previous: str | None = None,
 ) -> Commit:
     """Commit what the agent wrote, after checking the paths against the base commit.
 
     `only` limits what this commit may touch to test paths, and `frozen` names files it
-    must leave alone. Both are compared with the previous commit.
+    must leave alone. Both, and `step`, are measured from `previous` (default `base_sha`),
+    not from HEAD, so a retry after the commit was made gets the same answer.
     """
     # `--force`: nothing has run here, so every ignored file is one the agent wrote.
     git(checkout, "add", "--all", "--force")
@@ -173,7 +175,8 @@ def commit(
         raise NoChanges("the agent made no changes")
     if bad := [p for p in paths if forbidden(p)]:
         raise ForbiddenChange(f"forbidden paths changed: {', '.join(bad)}")
-    new = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
+    since = previous or base_sha
+    new = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", since)
     step = [p for p in new.split("\0") if p]
     if only is not None and (bad := [p for p in step if not is_test(p, only)]):
         raise ForbiddenChange(f"the test role changed non-test files: {', '.join(bad)}")

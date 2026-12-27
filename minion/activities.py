@@ -1,5 +1,6 @@
 """All I/O of the workflow. Each activity is safe to retry."""
 
+import os
 import re
 import shutil
 from functools import wraps
@@ -11,6 +12,7 @@ from temporalio.exceptions import ApplicationError
 
 from . import checkout, config, pr, settings, verify
 from .github import GitHub
+from .localrun import LocalDocker
 from .models import (
     AddressInput,
     Comment,
@@ -157,11 +159,10 @@ def _team_files(path: Path, sha: str) -> tuple[str, list[str]]:
     return "\n\n".join(rules)[:RULES_CHARS], skills[:30]
 
 
-def _comments(gh: GitHub, repo: str, number: int) -> list[Comment]:
-    """Unanswered comments by people with write access. Nobody else's text is returned."""
-    review = gh.pages(repo, f"/pulls/{number}/comments")
-    general = gh.pages(repo, f"/issues/{number}/comments")
+def _trusted(gh: GitHub, repo: str):
+    """Whose comments count: people with write access, and Minion's own GitHub App."""
     allowed: dict[str, bool] = {}
+    app_id = os.environ.get("MINION_GITHUB_APP_ID")
 
     def writer(c: dict) -> bool:
         user = (c.get("user") or {}).get("login", "")
@@ -169,15 +170,34 @@ def _comments(gh: GitHub, repo: str, number: int) -> list[Comment]:
             allowed[user] = bool(user) and gh.can_write(repo, user)
         return allowed[user]
 
-    ours = [c for c in review + general if "<!-- open-minion" in (c.get("body") or "")]
-    # Only a writer can mark a comment as answered.
-    answered = {int(n) for c in ours if writer(c) for n in REPLY_MARK.findall(c.get("body") or "")}
+    def ours(c: dict) -> bool:
+        app = c.get("performed_via_github_app") or {}
+        return bool(app_id) and str(app.get("id")) == app_id
+
+    return writer, ours
+
+
+def _answered(comments: list[dict], writer, ours) -> set[int]:
+    return {
+        int(n)
+        for c in comments
+        if REPLY_MARK.search(c.get("body") or "") and (ours(c) or writer(c))
+        for n in REPLY_MARK.findall(c["body"])
+    }
+
+
+def _comments(gh: GitHub, repo: str, number: int) -> list[Comment]:
+    """Unanswered comments by people with write access. Nobody else's text is returned."""
+    review = gh.pages(repo, f"/pulls/{number}/comments")
+    general = gh.pages(repo, f"/issues/{number}/comments")
+    writer, ours = _trusted(gh, repo)
+    answered = _answered(review + general, writer, ours)
     found = []
     for c, inline in [(c, True) for c in review] + [(c, False) for c in general]:
         body = c.get("body") or ""
         if c["id"] in answered or "<!-- open-minion" in body or not body.strip():
             continue
-        if not writer(c):
+        if ours(c) or not writer(c):
             continue
         found.append(
             Comment(
@@ -241,9 +261,10 @@ def reply(task: AddressInput, comments: list[Comment], text: str) -> None:
     number = int(task.pr_url.rstrip("/").split("/")[-1])
     done = gh.pages(task.repo, f"/pulls/{number}/comments")
     done += gh.pages(task.repo, f"/issues/{number}/comments")
+    answered = _answered(done, *_trusted(gh, task.repo))
     for c in comments:
         marker = f"<!-- open-minion-reply:{c.id} -->"
-        if any(marker in (d.get("body") or "") for d in done):
+        if c.id in answered:
             continue
         body = f"{pr.quiet(text)}\n\n{marker}"
         if c.thread:
@@ -276,9 +297,10 @@ def commit_and_push(
     only: list[str] | None,
     frozen: list[str] | None,
     allow_empty: bool,
+    previous: str,
 ) -> Commit:
     path = Path(prepared.checkout)
-    made = checkout.commit(path, prepared.base_sha, message, only, frozen, allow_empty)
+    made = checkout.commit(path, prepared.base_sha, message, only, frozen, allow_empty, previous)
     checkout.push(path, made.sha, prepared.branch, _github().token(task.repo))
     return made
 
@@ -326,7 +348,10 @@ def post_findings(task: TaskInput, pr_url: str, findings: list[ReviewFinding]) -
 def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
     wanted = prepared.config.verify
     provider = verify.provider(_provider_name(task, prepared.config), _github())
-    return provider.poll(Path(prepared.checkout), task.repo, sha, prepared.branch, wanted)
+    args = (Path(prepared.checkout), task.repo, sha, prepared.branch, wanted)
+    if task.local:
+        return LocalDocker(beat=activity.heartbeat).poll(*args)
+    return provider.poll(*args)
 
 
 @activity.defn

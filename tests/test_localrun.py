@@ -79,3 +79,8 @@ def test_the_container_is_locked_down():
     assert args[args.index("--cap-drop") + 1] == "ALL"
     assert args[args.index("--user") + 1].split(":")[0] != "0"
     assert [args[i + 1] for i, a in enumerate(args) if a == "--env"] == ["HOME=/tmp"]
+
+
+def test_each_step_gets_a_fresh_copy(repo):
+    result = poll(repo, config(first="echo changed > hello.txt", second="grep hello hello.txt"))
+    assert result.state == "passed", result.log_tail

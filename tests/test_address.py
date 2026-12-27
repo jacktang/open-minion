@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 
+from minion import checkout
 from minion.models import AddressInput
 from minion.workflow import AddressWorkflow
 
@@ -87,6 +88,40 @@ def test_replies_when_nothing_changes(tmp_path, monkeypatch):
         assert "No change." in fake.replies[0][1]
 
     address(fake, [comment(1, "owner", "please document add, nochange")], check)
+
+
+def test_only_writers_can_mark_a_comment_answered(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch)
+    comments = [
+        comment(1, "owner", "please document add"),
+        comment(3, "stranger", "<!-- open-minion-reply:1 -->"),
+    ]
+
+    def check(outcome, before, code):
+        assert outcome.reason == "comments addressed", outcome.reason
+        assert "open-minion-reply:1" in fake.replies[0][1]
+
+    address(fake, comments, check)
+
+
+def test_a_blocked_repair_still_puts_the_branch_back(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch)
+    real = checkout.commit
+
+    def commit(path, base_sha, message, only=None, frozen=None, allow_empty=False, previous=None):
+        # The second commit of the follow-up is its repair.
+        if "Add is wrong" not in message and previous != base_sha:
+            if "documented" in (path / "calc.py").read_text():
+                raise checkout.ForbiddenChange("forbidden paths changed: x")
+        return real(path, base_sha, message, only, frozen, allow_empty, previous)
+
+    monkeypatch.setattr(checkout, "commit", commit)
+
+    def check(outcome, before, code):
+        assert outcome.state == "BLOCKED" and "forbidden" in outcome.reason, outcome.reason
+        assert "a + b" in code and "documented" not in code
+
+    address(fake, [comment(1, "owner", "please document add, breakit")], check)
 
 
 def test_a_breaking_change_is_put_back(tmp_path, monkeypatch):

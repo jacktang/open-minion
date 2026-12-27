@@ -59,6 +59,16 @@ def test_a_fix_that_breaks_checks_is_left_out(tmp_path, monkeypatch):
     run(fake, check)
 
 
+def test_nothing_is_called_fixed_without_a_verdict(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, title="noverdict", config=REVIEW)
+
+    def check(task, made, show):
+        assert "0 findings fixed, 1 open" in made["body"]
+        assert [r["outcome"] for r in findings(task)] == ["open"]
+
+    run(fake, check)
+
+
 def test_tester_adds_tests(tmp_path, monkeypatch):
     fake = make_repo(tmp_path, monkeypatch, config=TESTS)
 

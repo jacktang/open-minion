@@ -76,7 +76,7 @@ Code, not the model, then:
 
 The diff is produced by a new activity with external diff and text conversion turned off, and is cut off past a size limit. A cut-off diff is stated in the PR.
 
-The second review after a fix checks whether each earlier finding is gone and reports new ones. It does not start another fix round.
+The second review after a fix is given the earlier findings and counts one as fixed only if it says so; it also reports new ones. If that second review fails, the fix stays and nothing is marked fixed. It does not start another fix round.
 
 **Posting.** After the PR opens, findings are posted as one GitHub review of type `COMMENT`, each on its line. Fixed ones say which commit fixed them. The text goes through the same filter as the PR body, so it cannot mention people or close issues.
 
@@ -209,7 +209,7 @@ verify:
       unit: pytest -q -p no:cacheprovider
 ```
 
-- Each step runs in a new container with a copy of the commit's files: no network, no environment variables, no Linux capabilities, not root.
+- Each step runs in a new container with a fresh copy of the commit's files: no network, no environment variables, no Linux capabilities, not root.
 - The image must already hold every dependency, because there is no network. A step that needs a service, such as the demo's simulator, cannot run this way yet.
 - The PR says the checks ran locally. GitHub Actions still runs on the push, but Minion does not wait for it, so read its result before merging.
 - This runs agent-written code on your machine. A container is weaker isolation than a separate CI runner.
