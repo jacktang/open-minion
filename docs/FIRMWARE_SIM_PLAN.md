@@ -54,14 +54,14 @@ steps:
 
 The exact message fields are confirmed in phase 0.
 
-Demo layout (a template in `examples/esp32-demo/`, copied to its own repository to run):
+Demo layout (its own repository, [open-minion-demo](https://github.com/jacktang/open-minion-demo)):
 
 ```
 firmware/firmware.ino, alarm.h      sketch and pure logic
 tests/unit/                         host tests
 tests/scenarios/                    the agent may add these; flagged in the PR
 .minion/config.yaml                 required_steps: [format, unit, build, sim]
-.minion/sim/run.py, scenarios/      runner and smoke scenarios; the agent cannot edit
+.minion/sim/                        runner, its tests, smoke scenarios; the agent cannot edit
 .github/workflows/minion-verify.yml the agent cannot edit
 AGENTS.md                           tells the agent the scenario format
 ```
@@ -104,7 +104,7 @@ Velxio is AGPLv3 with a paid commercial option. Its own licence table says an in
 
 ## 8. Results (2026-12-27)
 
-Demo repository: [jacktang/open-minion-demo](https://github.com/jacktang/open-minion-demo). Its copy of `examples/esp32-demo/` passed on GitHub-hosted runners.
+Demo repository: [jacktang/open-minion-demo](https://github.com/jacktang/open-minion-demo). The firmware, the runner and the runner's tests live only there, and it passed on GitHub-hosted runners.
 
 Changes from the plan above:
 

@@ -119,7 +119,7 @@ uv run minion run https://github.com/OWNER/REPO/issues/123 --plan
 
 ### ESP32 demo (simulated board)
 
-[examples/esp32-demo](examples/esp32-demo) is a firmware project whose workflow compiles the sketch and runs it on a simulated ESP32 ([Velxio](https://github.com/davidmonterocrespo24/velxio), in Docker on the GitHub runner). You need no board and no local Docker. A copy lives in [open-minion-demo](https://github.com/jacktang/open-minion-demo); give your GitHub token access to that repository, then:
+[open-minion-demo](https://github.com/jacktang/open-minion-demo) is a firmware project whose workflow compiles the sketch and runs it on a simulated ESP32 ([Velxio](https://github.com/davidmonterocrespo24/velxio), in Docker on the GitHub runner). You need no board and no local Docker. Give your GitHub token access to that repository, then:
 
 ```bash
 uv run minion run https://github.com/jacktang/open-minion-demo/issues/1 --plan
