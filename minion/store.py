@@ -1,0 +1,99 @@
+"""Task records in DuckDB. Each call opens the file briefly, because a lock is exclusive."""
+
+import json
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import duckdb
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tasks (
+    id VARCHAR PRIMARY KEY, workflow_id VARCHAR, repo VARCHAR, issue_url VARCHAR,
+    base_sha VARCHAR, mode VARCHAR, state VARCHAR, reason VARCHAR, pr_url VARCHAR,
+    created_by VARCHAR, created_at TIMESTAMP DEFAULT now(), updated_at TIMESTAMP DEFAULT now());
+CREATE TABLE IF NOT EXISTS events (
+    task_id VARCHAR, seq INTEGER, type VARCHAR, actor VARCHAR, payload VARCHAR,
+    ts TIMESTAMP DEFAULT now(), PRIMARY KEY (task_id, seq));
+CREATE TABLE IF NOT EXISTS checks (
+    task_id VARCHAR, attempt INTEGER, step VARCHAR, status VARCHAR, commit_sha VARCHAR,
+    run_url VARCHAR, log_path VARCHAR, PRIMARY KEY (task_id, attempt, step));
+CREATE TABLE IF NOT EXISTS usage (
+    task_id VARCHAR, run VARCHAR, model VARCHAR, input_tokens BIGINT, output_tokens BIGINT,
+    cost_usd DOUBLE, PRIMARY KEY (task_id, run));
+"""
+
+_write_lock = threading.Lock()
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = path
+
+    @contextmanager
+    def _connect(self, read_only: bool):
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                con = duckdb.connect(str(self.path), read_only=read_only)
+                break
+            except duckdb.IOException:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        try:
+            yield con
+        finally:
+            con.close()
+
+    def write(self, sql: str, params: list | None = None) -> None:
+        with _write_lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._connect(read_only=False) as con:
+                con.execute(SCHEMA)
+                con.execute(sql, params or [])
+
+    def query(self, sql: str, params: list | None = None) -> list[dict]:
+        if not self.path.exists():
+            return []
+        # A writer in this process must not overlap a read-only open of the same file.
+        with _write_lock, self._connect(read_only=True) as con:
+            cursor = con.execute(sql, params or [])
+            names = [d[0] for d in cursor.description]
+            return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+    def create_task(self, id, workflow_id, repo, issue_url, mode, created_by) -> None:
+        self.write(
+            "INSERT OR IGNORE INTO tasks (id, workflow_id, repo, issue_url, mode, state,"
+            " created_by) VALUES (?, ?, ?, ?, ?, 'PREPARING', ?)",
+            [id, workflow_id, repo, issue_url, mode, created_by],
+        )
+
+    def update_task(self, id: str, **fields: str | None) -> None:
+        allowed = {"state", "reason", "pr_url", "base_sha"}
+        if not fields or set(fields) - allowed:
+            raise ValueError(f"cannot update {set(fields)}")
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self.write(
+            f"UPDATE tasks SET {sets}, updated_at = now() WHERE id = ?", [*fields.values(), id]
+        )
+
+    def event(self, task_id: str, seq: int, type: str, actor: str, payload: dict) -> None:
+        self.write(
+            "INSERT OR IGNORE INTO events (task_id, seq, type, actor, payload)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [task_id, seq, type, actor, json.dumps(payload)],
+        )
+
+    def check(self, task_id, attempt, step, status, sha, run_url, log_path) -> None:
+        self.write(
+            "INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [task_id, attempt, step, status, sha, run_url, log_path],
+        )
+
+    def usage(self, task_id, run, model, input_tokens, output_tokens, cost_usd) -> None:
+        self.write(
+            "INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?)",
+            [task_id, run, model, input_tokens, output_tokens, cost_usd],
+        )

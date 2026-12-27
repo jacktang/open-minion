@@ -1,0 +1,95 @@
+"""Data passed between the CLI, the workflow and the activities."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Mode = Literal["change", "investigate"]
+CheckStatus = Literal["PASS", "FAIL", "NOT_RUN"]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class VerifyConfig(Strict):
+    workflow: str = Field(default="minion-verify.yml", pattern=r"^[\w.-]+\.ya?ml$")
+    required_steps: list[str] = Field(min_length=1)
+
+
+class Limits(Strict):
+    max_cost_usd: float = Field(default=5, gt=0)
+    max_minutes: int = Field(default=45, gt=0)
+    max_repairs: int = Field(default=2, ge=0, le=5)
+
+
+class RepoConfig(Strict):
+    version: Literal[1]
+    verify: VerifyConfig
+    limits: Limits = Limits()
+
+
+class TaskInput(BaseModel):
+    task_id: str
+    repo: str
+    issue: int
+    issue_url: str
+    mode: Mode = "change"
+    require_approval: bool = False
+    created_by: str = "unknown"
+
+
+class Prepared(BaseModel):
+    title: str
+    body: str
+    guidance: str
+    default_branch: str
+    base_sha: str
+    branch: str
+    checkout: str
+    config: RepoConfig
+
+
+class Plan(BaseModel):
+    summary: str
+    files: list[str]
+    risks: list[str]
+    tests: list[str]
+
+
+class Report(BaseModel):
+    summary: str
+    findings: list[str]
+    suggested_next_steps: list[str]
+
+
+class Change(BaseModel):
+    title: str
+    summary: str
+    risks: list[str]
+
+
+class Check(BaseModel):
+    step: str
+    status: CheckStatus
+
+
+class VerifyResult(BaseModel):
+    state: Literal["pending", "passed", "failed", "infrastructure"]
+    run_id: int | None = None
+    run_url: str | None = None
+    checks: list[Check] = []
+    log_tail: str = ""
+
+
+class Commit(BaseModel):
+    sha: str
+    flagged: list[str]
+    changed: list[str]
+
+
+class Outcome(BaseModel):
+    state: str
+    reason: str = ""
+    pr_url: str | None = None
+    cost_usd: float = 0
