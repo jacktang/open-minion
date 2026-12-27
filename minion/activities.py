@@ -95,8 +95,9 @@ def prepare(task: TaskInput) -> Prepared:
     if text is None:
         raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
     repo_config = config.parse(text)
-    if checkout.read_at(path, base_sha, f".github/workflows/{repo_config.verify.workflow}") is None:
-        raise config.ConfigError(f"workflow {repo_config.verify.workflow} is missing on {default}")
+    provider = verify.provider(repo_config.verify.provider, gh)
+    if problem := provider.preflight(path, base_sha, repo_config.verify):
+        raise config.ConfigError(f"{problem} on {default}")
     guidance = checkout.read_at(path, base_sha, "AGENTS.md") or ""
     return Prepared(
         title=issue["title"],
@@ -130,9 +131,8 @@ def commit_and_push(task: TaskInput, prepared: Prepared, message: str) -> Commit
 @blocking
 def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
     wanted = prepared.config.verify
-    return verify.poll(
-        _github(), task.repo, wanted.workflow, wanted.required_steps, sha, prepared.branch
-    )
+    provider = verify.provider(wanted.provider, _github())
+    return provider.poll(task.repo, sha, prepared.branch, wanted)
 
 
 @activity.defn
@@ -172,7 +172,8 @@ def cleanup(task: TaskInput, keep_branch: bool) -> None:
     branch = f"minion/{task.task_id}"
     gh = _github()
     if not keep_branch and (path / ".git").exists():
-        gh.cancel_runs(task.repo, branch)
+        # Only one provider exists, so this also holds when `prepare` failed early.
+        verify.provider("github-actions", gh).cancel(task.repo, branch)
         checkout.delete_remote_branch(path, branch, gh.token(task.repo))
     # Only after the remote is clean: a retry needs the checkout.
     shutil.rmtree(path, ignore_errors=True)

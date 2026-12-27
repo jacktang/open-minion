@@ -12,7 +12,11 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Severity = Literal["high", "medium", "low"]
+
+
 class VerifyConfig(Strict):
+    provider: Literal["github-actions"] = "github-actions"
     workflow: str = Field(default="minion-verify.yml", pattern=r"^[\w.-]+\.ya?ml$")
     required_steps: list[str] = Field(min_length=1)
 

@@ -1,7 +1,15 @@
-"""Turns a GitHub Actions run into check results. The only module that knows about Actions."""
+"""CI/CD providers: each turns a run for one commit into check results.
 
+A provider has `preflight`, `poll` and `cancel`. GitHub Actions is the only one so far, and this
+is the only module that knows about it.
+"""
+
+from pathlib import Path
+from typing import Protocol
+
+from . import checkout
 from .github import GitHub
-from .models import Check, VerifyResult
+from .models import Check, VerifyConfig, VerifyResult
 
 LOG_TAIL_CHARS = 20_000
 
@@ -49,3 +57,35 @@ def poll(
         logs = [f"The run ended '{conclusion}'. Required steps not passed: {missing}."]
     tail = "\n".join(logs)[-LOG_TAIL_CHARS:]
     return VerifyResult(state="failed", checks=checks, log_tail=tail, **base)
+
+
+class Verifier(Protocol):
+    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+        """Why the repository is not set up, or None."""
+
+    def poll(self, repo: str, sha: str, branch: str, config: VerifyConfig) -> VerifyResult: ...
+
+    def cancel(self, repo: str, branch: str) -> None: ...
+
+
+class GitHubActions:
+    def __init__(self, gh: GitHub):
+        self.gh = gh
+
+    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+        if checkout.read_at(path, base_sha, f".github/workflows/{config.workflow}") is None:
+            return f"workflow {config.workflow} is missing"
+        return None
+
+    def poll(self, repo: str, sha: str, branch: str, config: VerifyConfig) -> VerifyResult:
+        return poll(self.gh, repo, config.workflow, config.required_steps, sha, branch)
+
+    def cancel(self, repo: str, branch: str) -> None:
+        self.gh.cancel_runs(repo, branch)
+
+
+PROVIDERS = {"github-actions": GitHubActions}
+
+
+def provider(name: str, gh: GitHub) -> Verifier:
+    return PROVIDERS[name](gh)
