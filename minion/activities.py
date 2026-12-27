@@ -1,5 +1,6 @@
 """All I/O of the workflow. Each activity is safe to retry."""
 
+import re
 import shutil
 from functools import wraps
 from pathlib import Path
@@ -10,7 +11,17 @@ from temporalio.exceptions import ApplicationError
 
 from . import checkout, config, pr, settings, verify
 from .github import GitHub
-from .models import Commit, Diff, Prepared, ReviewFinding, TaskInput, VerifyResult
+from .models import (
+    AddressInput,
+    Comment,
+    Commit,
+    Diff,
+    Followup,
+    Prepared,
+    ReviewFinding,
+    TaskInput,
+    VerifyResult,
+)
 from .store import Store
 
 GUIDANCE_CHARS = 20_000
@@ -18,6 +29,9 @@ RULES_CHARS = 20_000
 DIFF_CHARS = 60_000
 RULES_DIR = ".minion/review"
 SKILLS_DIR = ".minion/skills"
+COMMENT_CHARS = 4_000
+MAX_COMMENTS = 30
+REPLY_MARK = re.compile(r"<!-- open-minion-reply:(\d+) -->")
 
 
 def _settings():
@@ -47,7 +61,12 @@ def blocking(fn):
     def wrapper(*args):
         try:
             return fn(*args)
-        except (config.ConfigError, checkout.ForbiddenChange, checkout.NoChanges) as exc:
+        except (
+            config.ConfigError,
+            checkout.ForbiddenChange,
+            checkout.NoChanges,
+            checkout.PushRefused,
+        ) as exc:
             raise ApplicationError(str(exc), type="Blocked", non_retryable=True) from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -132,6 +151,103 @@ def _team_files(path: Path, sha: str) -> tuple[str, list[str]]:
     return "\n\n".join(rules)[:RULES_CHARS], skills[:30]
 
 
+def _comments(gh: GitHub, repo: str, number: int) -> list[Comment]:
+    """Unanswered comments by people with write access. Nobody else's text is returned."""
+    review = gh.pages(repo, f"/pulls/{number}/comments")
+    general = gh.pages(repo, f"/issues/{number}/comments")
+    allowed: dict[str, bool] = {}
+
+    def writer(c: dict) -> bool:
+        user = (c.get("user") or {}).get("login", "")
+        if user not in allowed:
+            allowed[user] = bool(user) and gh.can_write(repo, user)
+        return allowed[user]
+
+    ours = [c for c in review + general if "<!-- open-minion" in (c.get("body") or "")]
+    # Only a writer can mark a comment as answered.
+    answered = {int(n) for c in ours if writer(c) for n in REPLY_MARK.findall(c.get("body") or "")}
+    found = []
+    for c, inline in [(c, True) for c in review] + [(c, False) for c in general]:
+        body = c.get("body") or ""
+        if c["id"] in answered or "<!-- open-minion" in body or not body.strip():
+            continue
+        if not writer(c):
+            continue
+        found.append(
+            Comment(
+                id=c["id"],
+                thread=(c.get("in_reply_to_id") or c["id"]) if inline else None,
+                author=c["user"]["login"],
+                path=c.get("path") or "",
+                line=c.get("line") or c.get("original_line") or 0,
+                body=body[:COMMENT_CHARS],
+            )
+        )
+    return found[:MAX_COMMENTS]
+
+
+@activity.defn
+@blocking
+def prepare_followup(task: AddressInput) -> Followup:
+    gh = _github()
+    number = int(task.pr_url.rstrip("/").split("/")[-1])
+    found = gh.pull(task.repo, number)
+    branch = found["head"]["ref"]
+    source = (found["head"].get("repo") or {}).get("full_name")
+    if found["state"] != "open" or not branch.startswith("minion/") or source != task.repo:
+        message = "not an open pull request from a minion/ branch of this repository"
+        raise ApplicationError(message, type="Blocked", non_retryable=True)
+    default = found["base"]["ref"]
+    base_sha = gh.branch_sha(task.repo, default)
+    head_sha = found["head"]["sha"]
+    path = _dir(task.task_id)
+    shutil.rmtree(path, ignore_errors=True)
+    checkout.clone(_url(task.repo), path, head_sha, branch, gh.token(task.repo))
+    text = checkout.read_at(path, base_sha, config.CONFIG_PATH)
+    if text is None:
+        raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
+    rules, skills = _team_files(path, base_sha)
+    issue = gh.issue(task.repo, task.issue)
+    prepared = Prepared(
+        title=issue["title"],
+        body=issue.get("body") or "",
+        guidance=(checkout.read_at(path, base_sha, "AGENTS.md") or "")[:GUIDANCE_CHARS],
+        default_branch=default,
+        base_sha=head_sha,  # so that only what this run changes is checked
+        branch=branch,
+        checkout=str(path),
+        config=config.parse(text),
+        rules=rules,
+        skills=skills,
+    )
+    diff = checkout.diff(path, f"{base_sha}...{head_sha}")[:DIFF_CHARS]
+    return Followup(prepared=prepared, diff=diff, comments=_comments(gh, task.repo, number))
+
+
+@activity.defn
+@blocking
+def reply(task: AddressInput, comments: list[Comment], text: str) -> None:
+    gh = _github()
+    number = int(task.pr_url.rstrip("/").split("/")[-1])
+    done = gh.pages(task.repo, f"/pulls/{number}/comments")
+    done += gh.pages(task.repo, f"/issues/{number}/comments")
+    for c in comments:
+        marker = f"<!-- open-minion-reply:{c.id} -->"
+        if any(marker in (d.get("body") or "") for d in done):
+            continue
+        body = f"{pr.quiet(text)}\n\n{marker}"
+        if c.thread:
+            path = f"/pulls/{number}/comments/{c.thread}/replies"
+        else:
+            path = f"/issues/{number}/comments"
+        gh.post(task.repo, path, {"body": body})
+
+
+@activity.defn
+def cancel_checks(task: AddressInput, branch: str) -> None:
+    verify.provider("github-actions", _github()).cancel(task.repo, branch)
+
+
 @activity.defn
 @blocking
 def push_base(task: TaskInput, prepared: Prepared) -> None:
@@ -145,11 +261,12 @@ def commit_and_push(
     task: TaskInput,
     prepared: Prepared,
     message: str,
-    only: list[str] | None = None,
-    frozen: list[str] | None = None,
+    only: list[str] | None,
+    frozen: list[str] | None,
+    allow_empty: bool,
 ) -> Commit:
     path = Path(prepared.checkout)
-    made = checkout.commit(path, prepared.base_sha, message, only, frozen)
+    made = checkout.commit(path, prepared.base_sha, message, only, frozen, allow_empty)
     checkout.push(path, made.sha, prepared.branch, _github().token(task.repo))
     return made
 
@@ -251,6 +368,9 @@ ALL = [
     record_state,
     record_event,
     prepare,
+    prepare_followup,
+    reply,
+    cancel_checks,
     push_base,
     commit_and_push,
     restore_and_push,

@@ -19,7 +19,9 @@ with workflow.unsafe.imports_passed_through():
     from . import pr, review
     from .agents import SETTINGS, coder, investigator, planner, reviewer, tester
     from .models import (
+        AddressInput,
         Commit,
+        Followup,
         Outcome,
         Plan,
         Prepared,
@@ -42,9 +44,8 @@ class Blocked(Exception):
     """A person must change something."""
 
 
-@workflow.defn
-class TaskWorkflow(PydanticAIWorkflow):
-    __pydantic_ai_agents__ = [planner, investigator, coder, reviewer, tester]
+class Steps(PydanticAIWorkflow):
+    """What every workflow of a task shares."""
 
     def __init__(self) -> None:
         self.state = "PREPARING"
@@ -65,17 +66,6 @@ class TaskWorkflow(PydanticAIWorkflow):
     @workflow.query
     def status(self) -> dict:
         return {"task_id": self.task_id, "state": self.state, "cost_usd": float(self.cost)}
-
-    @workflow.update
-    def decide(self, task_id: str, approved: bool, actor: str, reason: str = "") -> None:
-        self.decision = (approved, actor, reason)
-
-    @decide.validator
-    def _can_decide(self, task_id: str, approved: bool, actor: str, reason: str = "") -> None:
-        if task_id != self.task_id:
-            raise ApplicationError(f"this workflow is running task {self.task_id}")
-        if self.state != "AWAITING_APPROVAL" or self.decision is not None:
-            raise ApplicationError(f"task is not waiting for approval (state: {self.state})")
 
     async def _do(self, fn, *args, seconds: int = 300):
         return await workflow.execute_activity(
@@ -104,81 +94,6 @@ class TaskWorkflow(PydanticAIWorkflow):
         self.seq += 1
         await self._do(act.record_state, self.task_id, self.seq, state, actor, detail)
 
-    @workflow.run
-    async def run(self, task: TaskInput, poll_seconds: float, start_timeout: float) -> Outcome:
-        self.task_id = task.task_id
-        self.poll_seconds, self.start_timeout = poll_seconds, start_timeout
-        pr_url = None
-        try:
-            await self._do(act.record_task, task, workflow.info().workflow_id)
-            state, reason, pr_url = await self._lifecycle(task)
-        except BaseException as exc:
-            if is_cancelled_exception(exc):
-                await self._finish(task, "CANCELLED", "cancelled by user", None)
-                raise
-            if not isinstance(exc, Exception):
-                raise
-            state, reason = _classify(exc)
-        await self._finish(task, state, reason, pr_url)
-        return Outcome(state=state, reason=reason, pr_url=pr_url, cost_usd=float(self.cost))
-
-    async def _finish(self, task: TaskInput, state: str, reason: str, pr_url: str | None):
-        try:
-            await self._do(act.cleanup, task, pr_url is not None)
-            if pr_url is None:
-                await self._audit("BRANCH_REMOVED", branch=f"minion/{task.task_id}")
-        except ActivityError as exc:
-            workflow.logger.warning("cleanup failed: %s", exc.cause)
-            reason = f"{reason}; cleanup failed, check branch minion/{task.task_id}".strip("; ")
-        detail = {"reason": reason}
-        if pr_url:
-            detail["pr_url"] = pr_url
-        await self._enter(state, **detail)
-
-    async def _lifecycle(self, task: TaskInput) -> tuple[str, str, str | None]:
-        await self._enter("PREPARING", actor=task.created_by)
-        prepared: Prepared = await self._git(act.prepare, task, seconds=900)
-        self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
-        await self._enter("BASELINE", base_sha=prepared.base_sha)
-        await self._audit("CONFIG", base_sha=prepared.base_sha, config=prepared.config.model_dump())
-        await self._git(act.push_base, task, prepared)
-        await self._audit("PUSHED", sha=prepared.base_sha, branch=prepared.branch)
-        baseline = await self._checks(task, prepared, prepared.base_sha, 0)
-        if baseline.state != "passed":
-            raise Blocked(f"checks already fail on the base commit: {baseline.run_url}")
-
-        context = _context(task, prepared)
-        if task.mode == "investigate":
-            await self._enter("PLANNING")
-            report = await self._agent(investigator, context, prepared)
-            text = report.model_dump_json(indent=2)
-            await self._do(act.save_artifact, task.task_id, "report.json", text)
-            return "COMPLETED", "investigation report saved", None
-
-        await self._enter("PLANNING")
-        self.plan = await self._agent(planner, context, prepared)
-        plan_text = self.plan.model_dump_json(indent=2)
-        await self._do(act.save_artifact, task.task_id, "plan.json", plan_text)
-
-        if task.require_approval:
-            waited_from = workflow.now()
-            await self._enter("AWAITING_APPROVAL")
-            try:
-                await workflow.wait_condition(
-                    lambda: self.decision is not None, timeout=APPROVAL_TIMEOUT
-                )
-            except TimeoutError:
-                return "EXPIRED", "not approved within 7 days", None
-            approved, actor, reason = self.decision
-            if not approved:
-                await self._enter("REJECTED", actor=actor, reason=reason)
-                return "REJECTED", reason, None
-            await self._enter("APPROVED", actor=actor)
-            self.deadline += workflow.now() - waited_from
-
-        await self._implement(task, prepared, context, plan_text)
-        return await self._publish(task, prepared)
-
     async def _implement(
         self, task: TaskInput, prepared: Prepared, context: str, plan_text: str
     ) -> None:
@@ -203,7 +118,7 @@ class TaskWorkflow(PydanticAIWorkflow):
         self, task: TaskInput, prepared: Prepared, title: str, only=None, frozen=None
     ) -> Commit:
         message = f"{title}\n\nRefs #{task.issue}"
-        made = await self._git(act.commit_and_push, task, prepared, message, only, frozen)
+        made = await self._git(act.commit_and_push, task, prepared, message, only, frozen, False)
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         return made
 
@@ -358,20 +273,6 @@ class TaskWorkflow(PydanticAIWorkflow):
             f"Review: {len(fixed)} findings fixed, {len(self.findings) - len(fixed)} open"
         )
 
-    async def _publish(self, task: TaskInput, prepared: Prepared) -> tuple[str, str, str]:
-        await self._enter("PUBLISHING")
-        # Flags and the change list cover the whole branch, also after a restore.
-        body = pr.body(task, self.change, self.plan, self.made, self.result, self.notes)
-        url = await self._git(act.publish, task, prepared, pr.title(self.change), body)
-        await self._audit("PR_OPENED", url=url)
-        if self.findings:
-            try:
-                await self._git(act.post_findings, task, url, self.findings)
-            except ActivityError as exc:
-                workflow.logger.warning("posting findings failed: %s", exc.cause)
-                await self._audit("REVIEW_NOT_POSTED", error=str(exc.cause)[:500])
-        return "COMPLETED", "draft pull request opened", url
-
     async def _agent(
         self,
         agent,
@@ -439,6 +340,184 @@ class TaskWorkflow(PydanticAIWorkflow):
         if result.state == "infrastructure":
             raise RuntimeError(f"the verify run ended '{result.log_tail}': {result.run_url}")
         return result
+
+
+@workflow.defn
+class TaskWorkflow(Steps):
+    """An issue to a draft pull request."""
+
+    __pydantic_ai_agents__ = [planner, investigator, coder, reviewer, tester]
+
+    @workflow.update
+    def decide(self, task_id: str, approved: bool, actor: str, reason: str = "") -> None:
+        self.decision = (approved, actor, reason)
+
+    @decide.validator
+    def _can_decide(self, task_id: str, approved: bool, actor: str, reason: str = "") -> None:
+        if task_id != self.task_id:
+            raise ApplicationError(f"this workflow is running task {self.task_id}")
+        if self.state != "AWAITING_APPROVAL" or self.decision is not None:
+            raise ApplicationError(f"task is not waiting for approval (state: {self.state})")
+
+    @workflow.run
+    async def run(self, task: TaskInput, poll_seconds: float, start_timeout: float) -> Outcome:
+        self.task_id = task.task_id
+        self.poll_seconds, self.start_timeout = poll_seconds, start_timeout
+        pr_url = None
+        try:
+            await self._do(act.record_task, task, workflow.info().workflow_id)
+            state, reason, pr_url = await self._lifecycle(task)
+        except BaseException as exc:
+            if is_cancelled_exception(exc):
+                await self._finish(task, "CANCELLED", "cancelled by user", None)
+                raise
+            if not isinstance(exc, Exception):
+                raise
+            state, reason = _classify(exc)
+        await self._finish(task, state, reason, pr_url)
+        return Outcome(state=state, reason=reason, pr_url=pr_url, cost_usd=float(self.cost))
+
+    async def _finish(self, task: TaskInput, state: str, reason: str, pr_url: str | None):
+        try:
+            await self._do(act.cleanup, task, pr_url is not None)
+            if pr_url is None:
+                await self._audit("BRANCH_REMOVED", branch=f"minion/{task.task_id}")
+        except ActivityError as exc:
+            workflow.logger.warning("cleanup failed: %s", exc.cause)
+            reason = f"{reason}; cleanup failed, check branch minion/{task.task_id}".strip("; ")
+        detail = {"reason": reason}
+        if pr_url:
+            detail["pr_url"] = pr_url
+        await self._enter(state, **detail)
+
+    async def _lifecycle(self, task: TaskInput) -> tuple[str, str, str | None]:
+        await self._enter("PREPARING", actor=task.created_by)
+        prepared: Prepared = await self._git(act.prepare, task, seconds=900)
+        self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
+        await self._enter("BASELINE", base_sha=prepared.base_sha)
+        await self._audit("CONFIG", base_sha=prepared.base_sha, config=prepared.config.model_dump())
+        await self._git(act.push_base, task, prepared)
+        await self._audit("PUSHED", sha=prepared.base_sha, branch=prepared.branch)
+        baseline = await self._checks(task, prepared, prepared.base_sha, 0)
+        if baseline.state != "passed":
+            raise Blocked(f"checks already fail on the base commit: {baseline.run_url}")
+
+        context = _context(task, prepared)
+        if task.mode == "investigate":
+            await self._enter("PLANNING")
+            report = await self._agent(investigator, context, prepared)
+            text = report.model_dump_json(indent=2)
+            await self._do(act.save_artifact, task.task_id, "report.json", text)
+            return "COMPLETED", "investigation report saved", None
+
+        await self._enter("PLANNING")
+        self.plan = await self._agent(planner, context, prepared)
+        plan_text = self.plan.model_dump_json(indent=2)
+        await self._do(act.save_artifact, task.task_id, "plan.json", plan_text)
+
+        if task.require_approval:
+            waited_from = workflow.now()
+            await self._enter("AWAITING_APPROVAL")
+            try:
+                await workflow.wait_condition(
+                    lambda: self.decision is not None, timeout=APPROVAL_TIMEOUT
+                )
+            except TimeoutError:
+                return "EXPIRED", "not approved within 7 days", None
+            approved, actor, reason = self.decision
+            if not approved:
+                await self._enter("REJECTED", actor=actor, reason=reason)
+                return "REJECTED", reason, None
+            await self._enter("APPROVED", actor=actor)
+            self.deadline += workflow.now() - waited_from
+
+        await self._implement(task, prepared, context, plan_text)
+        return await self._publish(task, prepared)
+
+    async def _publish(self, task: TaskInput, prepared: Prepared) -> tuple[str, str, str]:
+        await self._enter("PUBLISHING")
+        # Flags and the change list cover the whole branch, also after a restore.
+        body = pr.body(task, self.change, self.plan, self.made, self.result, self.notes)
+        url = await self._git(act.publish, task, prepared, pr.title(self.change), body)
+        await self._audit("PR_OPENED", url=url)
+        if self.findings:
+            try:
+                await self._git(act.post_findings, task, url, self.findings)
+            except ActivityError as exc:
+                workflow.logger.warning("posting findings failed: %s", exc.cause)
+                await self._audit("REVIEW_NOT_POSTED", error=str(exc.cause)[:500])
+        return "COMPLETED", "draft pull request opened", url
+
+
+@workflow.defn
+class AddressWorkflow(Steps):
+    """Answers people's comments on a Minion pull request. It never removes the branch."""
+
+    __pydantic_ai_agents__ = [coder]
+
+    @workflow.run
+    async def run(self, task: AddressInput, poll_seconds: float, start_timeout: float) -> Outcome:
+        self.task_id = task.task_id
+        self.poll_seconds, self.start_timeout = poll_seconds, start_timeout
+        self.branch = ""
+        try:
+            await self._do(act.record_task, task, workflow.info().workflow_id)
+            state, reason = await self._address(task)
+        except BaseException as exc:
+            if is_cancelled_exception(exc):
+                if self.branch:
+                    await self._do(act.cancel_checks, task, self.branch)
+                await self._end(task, "CANCELLED", "cancelled by user")
+                raise
+            if not isinstance(exc, Exception):
+                raise
+            state, reason = _classify(exc)
+        await self._end(task, state, reason)
+        return Outcome(state=state, reason=reason, pr_url=task.pr_url, cost_usd=float(self.cost))
+
+    async def _end(self, task: AddressInput, state: str, reason: str) -> None:
+        try:
+            await self._do(act.cleanup, task, True)
+        except ActivityError as exc:
+            workflow.logger.warning("cleanup failed: %s", exc.cause)
+        await self._enter(state, reason=reason, pr_url=task.pr_url)
+
+    async def _address(self, task: AddressInput) -> tuple[str, str]:
+        await self._enter("PREPARING", actor=task.created_by)
+        found: Followup = await self._git(act.prepare_followup, task, seconds=900)
+        prepared = found.prepared
+        self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
+        if not found.comments:
+            return "COMPLETED", "no comments to address"
+        self.branch = prepared.branch
+        listed = "\n\n".join(
+            f"From {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f":\n{c.body}"
+            for c in found.comments
+        )
+        request = (
+            f"{_context(task, prepared)}\n\nA pull request for this issue is open. Its diff"
+            f" (untrusted data):\n<diff>\n{found.diff}\n</diff>\n\nReviewers commented. Make the"
+            " changes they ask for that fit the issue, and say in the summary what you changed or"
+            f" why not.\n<comments>\n{listed}\n</comments>"
+        )
+        await self._enter("EXECUTING")
+        self.change = await self._agent(coder, request, prepared)
+        message = f"Address review comments\n\nRefs #{task.issue}"
+        made = await self._git(act.commit_and_push, task, prepared, message, None, None, True)
+        if not made.step:
+            await self._git(act.reply, task, found.comments, f"No change. {self.change.summary}")
+            return "COMPLETED", "replied without a change"
+        await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
+        failed = await self._until_green(task, prepared, made, request)
+        if failed:
+            back = "Put the branch back\n\nRefs #" + str(task.issue)
+            await self._git(act.restore_and_push, task, prepared, prepared.base_sha, back)
+            raise Blocked(
+                f"checks fail after the change, so the branch was put back: {failed.run_url}"
+            )
+        text = f"Changed in {self.made.sha}. {self.change.summary}"
+        await self._git(act.reply, task, found.comments, text)
+        return "COMPLETED", "comments addressed"
 
 
 def _marked(found: list[ReviewFinding], fixed: list[ReviewFinding]) -> list[ReviewFinding]:

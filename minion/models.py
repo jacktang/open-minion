@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Mode = Literal["change", "investigate"]
+Mode = Literal["change", "investigate", "address"]
 CheckStatus = Literal["PASS", "FAIL", "NOT_RUN"]
 
 
@@ -77,6 +77,28 @@ class Prepared(BaseModel):
     config: RepoConfig
     rules: str = ""
     skills: list[str] = []
+
+
+class AddressInput(TaskInput):
+    mode: Mode = "address"
+    pr_url: str
+
+
+class Comment(BaseModel):
+    """A comment from someone with write access, on a Minion pull request."""
+
+    id: int
+    thread: int | None = None  # the review thread to reply in; None for a PR comment
+    author: str
+    path: str = ""
+    line: int = 0
+    body: str
+
+
+class Followup(BaseModel):
+    prepared: Prepared
+    diff: str
+    comments: list[Comment]
 
 
 class Plan(BaseModel):

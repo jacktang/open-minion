@@ -40,6 +40,10 @@ class NoChanges(CheckoutError):
     pass
 
 
+class PushRefused(CheckoutError):
+    """The remote said no, and trying again would not help."""
+
+
 def _env(token: str | None) -> dict[str, str]:
     env = dict(os.environ)
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
@@ -98,8 +102,8 @@ def list_at(checkout: Path, sha: str, directory: str) -> list[str]:
     return sorted(n for n in names.split("\0") if n.endswith(".md"))
 
 
-def diff(checkout: Path, old: str, new: str) -> str:
-    return git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", old, new)
+def diff(checkout: Path, *revisions: str) -> str:
+    return git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", *revisions)
 
 
 def head(checkout: Path) -> str:
@@ -136,6 +140,7 @@ def commit(
     message: str,
     only: list[str] | None = None,
     frozen: list[str] | None = None,
+    allow_empty: bool = False,
 ) -> Commit:
     """Commit what the agent wrote, after checking the paths against the base commit.
 
@@ -146,7 +151,7 @@ def commit(
     git(checkout, "add", "--all", "--force")
     changed = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", base_sha)
     paths = [p for p in changed.split("\0") if p]
-    if not paths:
+    if not paths and not allow_empty:
         raise NoChanges("the agent made no changes")
     if bad := [p for p in paths if forbidden(p)]:
         raise ForbiddenChange(f"forbidden paths changed: {', '.join(bad)}")
@@ -166,7 +171,17 @@ def commit(
 def push(checkout: Path, sha: str, branch: str, token: str | None) -> None:
     if not branch.startswith("minion/"):
         raise CheckoutError(f"refusing to push outside minion/: {branch}")
-    git(checkout, "push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", token=token)
+    try:
+        git(checkout, "push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", token=token)
+    except CheckoutError as exc:
+        reason = str(exc)
+        if "non-fast-forward" in reason or "fetch first" in reason:
+            raise PushRefused(f"{branch} has commits Minion does not have") from exc
+        if "403" in reason or "Permission" in reason:
+            raise PushRefused(
+                f"not allowed to push {branch}; the token needs Contents: write"
+            ) from exc
+        raise
 
 
 def delete_remote_branch(checkout: Path, branch: str, token: str | None) -> None:

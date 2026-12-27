@@ -24,6 +24,15 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         return done(title="Fix add @someone", summary="Fixes #1 by adding", risks=[])
     if "Write only test files" in (info.instructions or ""):
         return _tests(prompt)
+    if "Reviewers commented" in prompt:
+        assert "please document" in prompt and "evil" not in prompt
+        if "nochange" in prompt:
+            return done(title="x", summary="Nothing to do", risks=[])
+        operator = "*" if "breakit" in prompt else "+"
+        text = f"def add(a, b):\n    return a {operator} b  # documented\n"
+        return ModelResponse(
+            parts=[ToolCallPart("write_file", {"path": "calc.py", "content": text})]
+        )
     if "A reviewer found these problems" in prompt:
         # "badfix" breaks the checks, and keeps breaking them on every repair.
         operator = "*" if "badfix" in prompt else "+"

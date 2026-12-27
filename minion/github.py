@@ -120,6 +120,18 @@ class GitHub:
             data["body"] = "\n\n".join([body, *listed, marker])
             self._request(repo, "POST", path, json=data)
 
+    def can_write(self, repo: str, user: str) -> bool:
+        try:
+            found = self._request(repo, "GET", f"/collaborators/{user}/permission").json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return False
+            raise
+        return found.get("permission") in ("admin", "write")
+
+    def post(self, repo: str, path: str, data: dict) -> None:
+        self._request(repo, "POST", path, json=data)
+
     def pages(self, repo: str, path: str) -> list[dict]:
         found: list[dict] = []
         for page in range(1, 11):
