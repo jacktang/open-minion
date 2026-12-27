@@ -5,9 +5,11 @@ import getpass
 import json
 import re
 import uuid
+from pathlib import Path
 
 import httpx
 import typer
+from dotenv import load_dotenv
 from temporalio.client import WorkflowUpdateFailedError
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -20,6 +22,13 @@ app = typer.Typer(no_args_is_help=True, help="Turn a GitHub Issue into a verifie
 
 ISSUE_URL = re.compile(r"^https?://[^/]+/([\w.-]+)/([\w.-]+)/issues/(\d+)/?$")
 TERMINAL = {"COMPLETED", "REJECTED", "EXPIRED", "BLOCKED", "FAILED", "CANCELLED"}
+
+
+@app.callback()
+def load_env() -> None:
+    """Turn a GitHub Issue into a verified draft PR."""
+    # Only the current directory, and before any command imports the agents.
+    load_dotenv(Path.cwd() / ".env", override=False)
 
 
 def _store() -> Store:

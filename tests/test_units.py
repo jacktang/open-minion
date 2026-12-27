@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
@@ -7,7 +9,7 @@ from pydantic_ai_harness.file_system import FileSystem
 
 from minion import checkout, config, pr, verify
 from minion.agents import PROTECTED, WRITE_TOOLS, TaskCheckout
-from minion.cli import parse_issue_url
+from minion.cli import load_env, parse_issue_url
 
 
 @pytest.fixture
@@ -136,3 +138,15 @@ def test_timed_out_step_is_repairable_but_a_cancelled_run_is_not():
     assert verify.poll(GH("cancelled"), "o/r", "w.yml", ["unit"], "s", "b").state == "failed"
     state = verify.poll(GH("skipped"), "o/r", "w.yml", ["unit"], "s", "b").state
     assert state == "infrastructure"
+
+
+def test_env_file_fills_gaps_but_does_not_override(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # Set then delete, so that monkeypatch removes what the file adds.
+    monkeypatch.setenv("MINION_TEST_FROM_FILE", "")
+    monkeypatch.delenv("MINION_TEST_FROM_FILE")
+    monkeypatch.setenv("MINION_TEST_SET", "shell")
+    (tmp_path / ".env").write_text("MINION_TEST_FROM_FILE=file\nMINION_TEST_SET=file\n")
+    load_env()
+    assert os.environ["MINION_TEST_FROM_FILE"] == "file"
+    assert os.environ["MINION_TEST_SET"] == "shell"
