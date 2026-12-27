@@ -5,6 +5,7 @@ import getpass
 import json
 import re
 import uuid
+from importlib import metadata
 from pathlib import Path
 
 import httpx
@@ -24,8 +25,23 @@ ISSUE_URL = re.compile(r"^https?://[^/]+/([\w.-]+)/([\w.-]+)/issues/(\d+)/?$")
 TERMINAL = {"COMPLETED", "REJECTED", "EXPIRED", "BLOCKED", "FAILED", "CANCELLED"}
 
 
+def _version_callback(value: bool) -> bool:
+    if value:
+        typer.echo(f"minion {metadata.version('open-minion')}")
+        raise typer.Exit()
+    return value
+
+
 @app.callback()
-def load_env() -> None:
+def load_env(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_version_callback,
+        is_eager=True,
+        help="Show the version and exit.",
+    ),
+) -> None:
     """Turn a GitHub Issue into a verified draft PR."""
     # Only the current directory, and before any command imports the agents.
     load_dotenv(Path.cwd() / ".env", override=False)
