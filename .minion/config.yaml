@@ -2,6 +2,12 @@ version: 1
 verify:
   workflow: minion-verify.yml
   required_steps: [format, lint, unit]
+  local:                       # used by `minion run --local`
+    image: open-minion-verify  # docker/verify.Dockerfile
+    steps:
+      format: ruff format --no-cache --check .
+      lint: ruff check --no-cache .
+      unit: pytest -q -p no:cacheprovider
 limits:
   max_cost_usd: 5
   max_minutes: 45

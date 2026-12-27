@@ -15,10 +15,18 @@ class Strict(BaseModel):
 Severity = Literal["high", "medium", "low"]
 
 
+class LocalChecks(Strict):
+    """How to run the required steps in Docker on the worker, for `--local`."""
+
+    image: str = Field(pattern=r"^[\w][\w./:@-]*$")
+    steps: dict[str, str]
+
+
 class VerifyConfig(Strict):
     provider: Literal["github-actions"] = "github-actions"
     workflow: str = Field(default="minion-verify.yml", pattern=r"^[\w.-]+\.ya?ml$")
     required_steps: list[str] = Field(min_length=1)
+    local: LocalChecks | None = None
 
 
 class Limits(Strict):
@@ -63,6 +71,7 @@ class TaskInput(BaseModel):
     issue_url: str
     mode: Mode = "change"
     require_approval: bool = False
+    local: bool = False  # run the checks in Docker on the worker
     created_by: str = "unknown"
 
 

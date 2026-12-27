@@ -1,5 +1,8 @@
 """The review loop and the test role, on the whole workflow."""
 
+import os
+import sys
+
 from minion import settings
 
 from .test_lifecycle import CONFIG, make_repo, pytestmark, scenario, store  # noqa: F401
@@ -85,3 +88,27 @@ def test_tester_cannot_change_source(tmp_path, monkeypatch):
         assert "test role changed non-test files" in made["body"]
 
     run(fake, check)
+
+
+def test_local_checks_replace_ci(tmp_path, monkeypatch):
+    from .test_localrun import FAKE
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(FAKE)
+    (bin_dir / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    pytest_command = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+    local = (
+        "version: 1\nverify:\n  required_steps: [unit]\n  local:\n    image: img\n"
+        f"    steps:\n      unit: {pytest_command}\n"
+    )
+    fake = make_repo(tmp_path, monkeypatch, config=local)
+
+    async def body(handle, task):
+        outcome = await handle.result()
+        assert outcome.state == "COMPLETED", outcome.reason
+        assert not fake.runs  # GitHub was never asked for a run
+        assert "local Docker, image img" in fake.pulls[0]["body"]
+
+    scenario(body, local=True)

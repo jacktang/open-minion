@@ -1,6 +1,6 @@
 # Stage 2 Design: Review Loop, Test Role and CI/CD Providers
 
-**Date:** 2026-12-27 · **Status:** Proposed, nothing built
+**Date:** 2026-12-27 · **Status:** Slices 1–7 built and tested with a scripted model; slice 8 waits for the section 7.2 test
 **Related:** [Roadmap](ROADMAP.md#stage-2-review-loop-and-cloudflare-workers-builds) · [MVP design](DESIGN.md)
 
 ## 1. Goal and scope
@@ -88,7 +88,7 @@ minion address TASK_ID
 
 This starts a short new workflow for the same issue. There is no polling and no webhook.
 
-1. Read unresolved review comments and PR comments.
+1. Read review comments and PR comments that Minion has not replied to. (GitHub's resolved state needs its GraphQL API, which is not used.)
 2. **Keep only those from people with write access to the repository**, checked through the collaborator permission API. Anyone else's text never reaches the agent.
 3. Check out the current branch head, including commits people pushed.
 4. Run the code agent with those comments, then verify.
@@ -99,6 +99,7 @@ Differences from a first run, each of which needs a test:
 - It never deletes the branch, whatever the outcome.
 - It never force-pushes. If the branch moved during the run, it stops as `BLOCKED`.
 - It does not resolve threads. The person who commented does.
+- If checks still fail after repairs, it puts the branch back with a new commit and stops as `BLOCKED`.
 - It has its own cost and time limits, using the same values.
 
 ## 5. Test role
@@ -193,6 +194,26 @@ The agent still controls the source, tests and tool config files; changes to tes
 
 The worker needs `CLOUDFLARE_ACCOUNT_ID` and a user-owned API token with Workers Builds Configuration (Edit) and Workers Scripts (Read). Edit is more than reading needs, so use a token only for this.
 
+### 7.4 Local provider
+
+`minion run --local` and `minion address --local` run the required steps in Docker on the worker, for when CI is slow. Only the person starting the task can choose it; a repository cannot.
+
+```yaml
+verify:
+  required_steps: [format, lint, unit]
+  local:
+    image: open-minion-verify
+    steps:
+      format: ruff format --no-cache --check .
+      lint: ruff check --no-cache .
+      unit: pytest -q -p no:cacheprovider
+```
+
+- Each step runs in a new container with a copy of the commit's files: no network, no environment variables, no Linux capabilities, not root.
+- The image must already hold every dependency, because there is no network. A step that needs a service, such as the demo's simulator, cannot run this way yet.
+- The PR says the checks ran locally. GitHub Actions still runs on the push, but Minion does not wait for it, so read its result before merging.
+- This runs agent-written code on your machine. A container is weaker isolation than a separate CI runner.
+
 ## 8. Data and commands
 
 | Change | Detail |
@@ -206,7 +227,7 @@ The worker needs `CLOUDFLARE_ACCOUNT_ID` and a user-owned API token with Workers
 Measuring without a UI:
 
 - **Marked not useful:** share of posted findings with a 👎 reaction from someone with write access.
-- **Acted on:** share of findings on merged PRs that were fixed, by Auto-fix or by a person, without a 👎. Report the two kinds separately, because Auto-fix alone would flatter the number.
+- **Acted on:** `minion stats` counts findings fixed by Auto-fix and 👍 reactions. A fix made by a person is not detected, so that share needs checking by hand.
 
 A finding nobody reacts to counts as neither, so a low 👎 rate may only mean nobody is reacting.
 

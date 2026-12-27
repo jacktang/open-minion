@@ -129,6 +129,34 @@ Results and licence notes are in [the simulator plan](docs/FIRMWARE_SIM_PLAN.md)
 
 ---
 
+## Review, tests and local checks
+
+Turn these on in a repository's `.minion/config.yaml`. Upgrade the worker first, because unknown keys are rejected. Finish or cancel open tasks before upgrading.
+
+```yaml
+review:
+  enabled: true          # review agent; fixes high and medium findings once
+  fix: [high, medium]    # [] to report only
+tests:
+  enabled: false         # test role; may only write test files
+```
+
+Team review rules go in `.minion/review/*.md` and skills in `.minion/skills/*.md`.
+
+```bash
+minion findings TASK_ID          # what the review found
+minion address TASK_ID           # act on PR comments from people with write access
+```
+
+If CI is slow, run the checks in Docker on this machine. The image must hold all dependencies, since the container has no network.
+
+```bash
+docker build -f docker/verify.Dockerfile -t open-minion-verify .   # for this repository
+minion run --local ISSUE_URL
+```
+
+Details and limits: [Stage 2 design](docs/STAGE2_DESIGN.md).
+
 ## Contributing
 
 Contributions, architecture discussions, bug reports, and feature proposals are welcome.

@@ -62,7 +62,12 @@ def worker() -> None:
 
 
 @app.command()
-def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
+def run(
+    issue_url: str,
+    plan: bool = False,
+    investigate: bool = False,
+    local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
+) -> None:
     """Start a task for an issue and print its ID."""
     from .models import TaskInput
     from .worker import connect
@@ -81,6 +86,7 @@ def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
         issue_url=issue_url,
         mode="investigate" if investigate else "change",
         require_approval=plan,
+        local=local,
         created_by=getpass.getuser(),
     )
 
@@ -102,7 +108,10 @@ def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
 
 
 @app.command()
-def address(task_id: str) -> None:
+def address(
+    task_id: str,
+    local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
+) -> None:
     """Act on comments that people with write access left on a task's pull request."""
     from .models import AddressInput
     from .worker import connect
@@ -120,6 +129,7 @@ def address(task_id: str) -> None:
         issue=number,
         issue_url=found["issue_url"],
         pr_url=found["pr_url"],
+        local=local,
         created_by=getpass.getuser(),
     )
 

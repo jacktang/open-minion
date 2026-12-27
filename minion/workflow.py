@@ -327,7 +327,10 @@ class Steps(PydanticAIWorkflow):
     ) -> VerifyResult:
         started = workflow.now()
         while True:
-            result: VerifyResult = await self._do(act.poll_checks, task, prepared, sha)
+            # Local checks run inside the activity, so it needs much longer.
+            result: VerifyResult = await self._do(
+                act.poll_checks, task, prepared, sha, seconds=7200 if task.local else 300
+            )
             if result.state != "pending":
                 break
             waited = (workflow.now() - started).total_seconds()

@@ -18,6 +18,7 @@ from .models import (
     Diff,
     Followup,
     Prepared,
+    RepoConfig,
     ReviewFinding,
     TaskInput,
     VerifyResult,
@@ -118,7 +119,7 @@ def prepare(task: TaskInput) -> Prepared:
     if text is None:
         raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
     repo_config = config.parse(text)
-    provider = verify.provider(repo_config.verify.provider, gh)
+    provider = verify.provider(_provider_name(task, repo_config), gh)
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     guidance = checkout.read_at(path, base_sha, "AGENTS.md") or ""
@@ -135,6 +136,11 @@ def prepare(task: TaskInput) -> Prepared:
         checkout=str(path),
         config=repo_config,
     )
+
+
+def _provider_name(task: TaskInput, repo_config: RepoConfig) -> str:
+    """`--local` is chosen by the person starting the task, never by the repository."""
+    return "local" if task.local else repo_config.verify.provider
 
 
 def _team_files(path: Path, sha: str) -> tuple[str, list[str]]:
@@ -206,6 +212,10 @@ def prepare_followup(task: AddressInput) -> Followup:
     text = checkout.read_at(path, base_sha, config.CONFIG_PATH)
     if text is None:
         raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
+    repo_config = config.parse(text)
+    provider = verify.provider(_provider_name(task, repo_config), gh)
+    if problem := provider.preflight(path, base_sha, repo_config.verify):
+        raise config.ConfigError(f"{problem} on {default}")
     rules, skills = _team_files(path, base_sha)
     issue = gh.issue(task.repo, task.issue)
     prepared = Prepared(
@@ -216,7 +226,7 @@ def prepare_followup(task: AddressInput) -> Followup:
         base_sha=head_sha,  # so that only what this run changes is checked
         branch=branch,
         checkout=str(path),
-        config=config.parse(text),
+        config=repo_config,
         rules=rules,
         skills=skills,
     )
@@ -245,7 +255,9 @@ def reply(task: AddressInput, comments: list[Comment], text: str) -> None:
 
 @activity.defn
 def cancel_checks(task: AddressInput, branch: str) -> None:
-    verify.provider("github-actions", _github()).cancel(task.repo, branch)
+    verify.provider("local" if task.local else "github-actions", _github()).cancel(
+        task.repo, branch
+    )
 
 
 @activity.defn
@@ -313,8 +325,8 @@ def post_findings(task: TaskInput, pr_url: str, findings: list[ReviewFinding]) -
 @blocking
 def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
     wanted = prepared.config.verify
-    provider = verify.provider(wanted.provider, _github())
-    return provider.poll(task.repo, sha, prepared.branch, wanted)
+    provider = verify.provider(_provider_name(task, prepared.config), _github())
+    return provider.poll(Path(prepared.checkout), task.repo, sha, prepared.branch, wanted)
 
 
 @activity.defn
@@ -355,8 +367,9 @@ def cleanup(task: TaskInput, keep_branch: bool) -> None:
     path = _dir(task.task_id)
     branch = f"minion/{task.task_id}"
     gh = _github()
+    if task.local:
+        verify.provider("local", gh).cancel(task.repo, branch)
     if not keep_branch and (path / ".git").exists():
-        # Only one provider exists, so this also holds when `prepare` failed early.
         verify.provider("github-actions", gh).cancel(task.repo, branch)
         checkout.delete_remote_branch(path, branch, gh.token(task.repo))
     # Only after the remote is clean: a retry needs the checkout.

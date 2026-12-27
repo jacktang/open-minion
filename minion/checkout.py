@@ -106,6 +106,24 @@ def diff(checkout: Path, *revisions: str) -> str:
     return git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", *revisions)
 
 
+def export(checkout: Path, sha: str, dest: Path) -> None:
+    """The files of `sha`, without any Git data."""
+    dest.mkdir(parents=True)
+    index = dest.parent / "export-index"
+    env = _env(None) | {"GIT_INDEX_FILE": str(index)}
+    base = [
+        "git",
+        "-c",
+        f"core.hooksPath={os.devnull}",
+        f"--git-dir={checkout / '.git'}",
+        f"--work-tree={dest}",
+    ]
+    for args in (["read-tree", sha], ["checkout-index", "--all", "--force"]):
+        done = subprocess.run([*base, *args], cwd=checkout, env=env, capture_output=True, text=True)
+        if done.returncode:
+            raise CheckoutError(f"git {args[0]} failed: {done.stderr.strip()[-2000:]}")
+
+
 def head(checkout: Path) -> str:
     return git(checkout, "rev-parse", "HEAD").strip()
 

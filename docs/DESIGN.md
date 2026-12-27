@@ -226,6 +226,8 @@ Open Minion is one factory agent with several roles. The roles share the workflo
 
 ### 8.4 Review agent (later, proposed)
 
+Built in stage 2; [Stage 2 design](STAGE2_DESIGN.md) is current where the two differ.
+
 Not part of the MVP. It would run after checks pass and before the PR is marked ready:
 
 - read and search tools only: no shell, no writes;
