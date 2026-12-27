@@ -1,4 +1,4 @@
-# Stage 2 Design: Review Loop, Test Role and Workers Builds
+# Stage 2 Design: Review Loop, Test Role and CI/CD Providers
 
 **Date:** 2026-12-27 · **Status:** Proposed, nothing built
 **Related:** [Roadmap](ROADMAP.md#stage-2-review-loop-and-cloudflare-workers-builds) · [MVP design](DESIGN.md)
@@ -14,7 +14,7 @@ A reviewer gets a PR where the obvious problems are already fixed, and the rest 
 | Addressing people's comments on a Minion PR | Webhooks or automatic reaction to comments |
 | Test role | Web UI, sandbox |
 | Team skills | Maintenance and on-call roles |
-| Cloudflare Workers Builds as a second check | Deploying to production |
+| A choice of CI/CD provider: GitHub Actions or Cloudflare Workers Builds | Minion deploying to production |
 
 The roadmap starts stage 2 after the pilot passes. The pilot's failures may change the order in section 10.
 
@@ -115,43 +115,81 @@ Differences from a first run, each of which needs a test:
 - If a new test fails, the code agent fixes the source. **It may not edit the tester's tests.** This also is checked at commit time.
 - A test that is wrong therefore cannot be "fixed" away. When repairs run out, Minion restores the last passing files and lists the failing test in the PR for a person to judge.
 
-GitHub Actions still decides pass or fail.
+The configured CI/CD provider (section 7) still decides pass or fail. "Verify" means that provider's run everywhere in this document.
 
 ## 6. Team skills
 
 Markdown files in `.minion/skills/`. The code, test and review agents get each file's name and first line, and read a file with their existing tools when it applies. No new tool or loader. `.minion/` is already read-only to agents.
 
-## 7. Cloudflare Workers Builds
+## 7. CI/CD providers
 
-For repositories that deploy to Workers. GitHub Actions stays the verifier; the build is a second required check on the same commit.
+A repository chooses **one** provider to verify Minion's commits. GitHub Actions stays the default, Cloudflare Workers Builds is the first alternative, and more can be added later. Code and pull requests stay on GitHub.
 
-### 7.1 Settle first
+Minion uses the CI half only. Deployment stays with the provider: after a person merges, Workers Builds deploys the production branch as it is configured to.
 
-Preview builds run on every non-production branch, so agent-written code on `minion/**` is built **before any review**, and it can change its own build scripts. The build holds variables, secrets and a token that can deploy. The documentation lists five default variables and does not include the API token, but does not say the build command cannot reach it.
+### 7.1 Provider interface
 
-**Test before building the feature:** in a throwaway account, have the build command print what it can reach: environment variable names, credential files and whether `wrangler whoami` succeeds. Also check for a way to limit preview builds by branch.
+```python
+class Verifier(Protocol):
+    def preflight(self, repo, checkout, base_sha, config) -> None: ...  # is the repository set up?
+    def poll(self, repo, sha, branch, config) -> VerifyResult: ...      # result for one commit
+    def cancel(self, repo, branch, config) -> None: ...                 # stop runs for the branch
+```
 
-| Result | Then |
-|---|---|
-| Nothing usable is reachable | Use Workers Builds as below |
-| The token or a secret is reachable | Use only an account with no production access, or build from our own Actions workflow without deploy rights |
-
-### 7.2 Design
+- `VerifyResult` keeps its four states (`pending`, `passed`, `failed`, `infrastructure`), checks and log tail. `run_id` changes from a number to text.
+- The workflow, repair loop and PR body use only this interface.
+- Today's `verify.py` becomes the GitHub Actions provider. A new provider is one module and one config block.
+- The provider is read from the base commit, so a task cannot switch it.
 
 ```yaml
 # .minion/config.yaml
 verify:
+  provider: github-actions     # the default, so existing files still work
   workflow: minion-verify.yml
   required_steps: [format, lint, unit]
-  cloudflare_build:
-    worker: my-worker
 ```
 
-- After a push, the worker asks the [Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) for the Worker's builds and picks the one whose `commit_hash` matches.
-- The result joins the checks as step `cloudflare-build`: `PASS`, `FAIL` or `NOT_RUN`. No build within the start timeout is `BLOCKED`.
-- On failure, the end of the build log goes to the code agent with the Actions log.
-- The preview URL: Cloudflare posts it on the PR itself. To confirm in the test, since the build may finish before the PR exists.
-- `wrangler.toml`, `wrangler.json`, `wrangler.jsonc` and `package.json` are added to the flagged files.
+```yaml
+verify:
+  provider: cloudflare-builds
+  worker: my-worker
+```
+
+### 7.2 Settle first: what a Workers build can reach
+
+Preview builds run on every non-production branch, so agent-written code on `minion/**` is built **before any review**, and it can change the package scripts. The build holds variables, secrets and a token that can deploy. The documentation lists five default variables and does not include the API token, but does not say the build command cannot reach it.
+
+**Test before building the provider:** in a throwaway account, have the build command print what it can reach: environment variable names, credential files and whether `wrangler whoami` succeeds. In the same test, check whether preview builds can be limited by branch, whether pushing an already built commit to a new branch starts a build, and what a build record contains.
+
+| Result | Then |
+|---|---|
+| Nothing usable is reachable | Use it as designed below |
+| The token or a secret is reachable | Allow it only for an account with no production access |
+
+### 7.3 Workers Builds provider
+
+| Need | How |
+|---|---|
+| Find the run | List the Worker's builds through the [Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) and match the commit hash and branch |
+| Result | One check, `cloudflare-build`: `PASS`, `FAIL` or `NOT_RUN`. No build within the start timeout is `BLOCKED` |
+| Logs for repair | The end of the build log |
+| Cancel | The API's cancel call |
+| Preview URL | Cloudflare comments on the PR. The test must show this also works when the build ends before the PR exists |
+
+**Protect the checks.** With GitHub Actions, the agent cannot edit the workflow. Here the build command is set in Cloudflare, but package scripts are in the repository, where the agent can edit them. So set the build command to `bash .minion/ci.sh`, which agents cannot write:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+npm ci
+npx tsc --noEmit
+npx eslint .
+npx vitest run
+```
+
+The agent still controls the source, tests and tool config files; changes to tests and config are flagged in the PR. `wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `package.json` and the lint, type and test config files are added to the flagged list.
+
+**What is weaker than Actions:** one pass or fail instead of a result per step, and the build command lives outside the repository, so Minion cannot pin it to the base commit. The PR names the provider.
 
 The worker needs `CLOUDFLARE_ACCOUNT_ID` and a user-owned API token with Workers Builds Configuration (Edit) and Workers Scripts (Read). Edit is more than reading needs, so use a token only for this.
 
@@ -200,9 +238,10 @@ Each slice is one PR and useful alone.
 | 4 | `minion address` | A comment from a collaborator is addressed; one from anyone else is ignored |
 | 5 | Test role | It cannot change source; the code agent cannot change its tests |
 | 6 | Team skills | An agent reads and follows a skill |
-| 7 | Workers Builds | The section 7.1 test is recorded; a broken build is repaired on a test Worker |
+| 7 | Provider interface | Existing tests pass with GitHub Actions behind the interface |
+| 8 | Workers Builds provider | The section 7.2 test is recorded; on a test Worker, a task verifies, repairs a broken build and cancels |
 
-Report only comes first so that noise is measured before anything acts on it. The section 7.1 test does not depend on the other slices and can run at any time.
+Report only comes first so that noise is measured before anything acts on it. Slices 7 and 8 and the section 7.2 test do not depend on slices 1 to 6, so they can go first if the Workers repository is more urgent.
 
 ## 11. Decisions needed
 
