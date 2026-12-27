@@ -1,6 +1,6 @@
 # Open Minion: MVP Design
 
-**Version:** 0.2 · **Date:** 2026-12-26 · **Status:** Proposed
+**Version:** 0.3 · **Date:** 2026-12-27 · **Status:** Proposed
 **Requirements:** [PRD](minion-prd.md)
 
 ## 1. Scope
@@ -102,45 +102,6 @@ One Temporal workflow per task. The workflow ID is `minion/{owner}/{repo}/{issue
 
 Approve and reject are Temporal **updates**, which refuse the request unless the task is waiting. `status` uses a **query**.
 
-### Agent wiring
-
-```python
-@dataclass
-class TaskCheckout(AbstractCapability):
-    """Gives a run the checkout of its task, and nothing outside `base`."""
-    base: str = ""
-    id: str | None = "task_checkout"
-
-    def get_workspace(self, ctx, *, ref):
-        if ref is None or ref.provider != "local":
-            return None
-        if Path(self.base).resolve() not in Path(ref.id).resolve().parents:
-            return None
-        return LocalWorkspaceBackend(ref.id)
-
-coder = Agent(
-    MODEL,
-    name="minion_coder",  # must stay stable: Temporal activity names use it
-    capabilities=[
-        TaskCheckout(base=CHECKOUTS),
-        FileSystem(tools=["read_file", "write_file", "edit_file",
-                          "list_directory", "search_files", "find_files"],
-                   read_only_patterns=["**/.git", "**/.github", "**/.minion",
-                                       "**/.env", "**/.env.*", "*.pem", "*.key"]),
-        TemporalDurability(),
-    ],
-)
-
-# Inside the workflow; an earlier activity cloned the repository.
-result = await coder.run(
-    prompt,
-    workspace=WorkspaceRef(provider="local", id=checkout_dir),
-    usage_limits=UsageLimits(cost_limit=remaining_usd, request_limit=50),
-)
-```
-
-In a plain (non-Temporal) run with `pydantic-ai-harness` 1.0.0, writes to `.git/` and outside the checkout were refused. The agent also constructs with `TemporalDurability`, but the full workflow has not been run. `LocalWorkspaceBackend` itself isolates nothing, so never add `Shell` or `Coder` to this agent. Repository text such as `AGENTS.md` goes into the prompt as untrusted content.
-
 ### Temporal rules
 
 - Keep I/O in activities. Workflow code must be deterministic.
@@ -194,7 +155,19 @@ jobs:
 
 **Limit:** tests run code that the patch can change, so this gate catches mistakes and obvious shortcuts, not a deliberately deceptive patch. Human review remains required.
 
-## 8. Repository configuration
+## 8. Factory config and agents
+
+The split follows Uber's factory building blocks ([architecture reference](uber_factory_engineering_architecture_reference.md)): **factory config** belongs to the team and lives in its repository; **agents** and the platform around them belong to Open Minion.
+
+### 8.1 Factory config
+
+| Item | Where | Used by | In the MVP |
+|---|---|---|---|
+| Validation config | `.minion/config.yaml`, `.github/workflows/minion-verify.yml` | Workflow | Yes |
+| Task limits (cost, time, repairs) | `.minion/config.yaml` | Workflow | Yes. No project-wide budget |
+| Instructions | `AGENTS.md` | All agents | Yes |
+| Review rules | `.minion/review/*.md` | Review agent | Later |
+| Team skills | `.minion/skills/` | Code and review agents | Later. No agent loads skills yet |
 
 ```yaml
 # .minion/config.yaml
@@ -208,7 +181,83 @@ limits:
   max_repairs: 2
 ```
 
-Repository guidance goes in `AGENTS.md`. The agent cannot run a package manager, so tasks that add or upgrade dependencies stay outside the MVP.
+Rules for factory config:
+
+- It is read from the pinned base commit, so a task cannot change the rules it runs under. Later items follow the same rule.
+- A patch that touches `.minion/` or `.github/` is rejected. A person changes these through a normal pull request.
+- `AGENTS.md` is not protected, because it is ordinary documentation. It goes into the prompt as untrusted text, is cut off past a size limit, and an edit to it is flagged in the PR.
+- Unknown keys in `.minion/config.yaml` are an error. A new key therefore needs a new worker before any repository uses it.
+
+The agent cannot run a package manager, so tasks that add or upgrade dependencies stay outside the MVP.
+
+### 8.2 Agents
+
+| Agent | Runs | Tools | Returns |
+|---|---|---|---|
+| Planner (`minion_planner`) | Every change task | Read and search | `Plan`: summary, files, risks, tests |
+| Investigator (`minion_investigator`) | `--investigate` | Read and search | `Report`: summary, findings, next steps |
+| Code agent (`minion_coder`) | After planning or approval, and for each repair | Read, search, write, edit, create directory | `Change`: title, summary, risks |
+
+All three:
+
+- use one model, `MINION_MODEL`, set on the worker. A repository cannot choose it;
+- have no shell, and cannot write `.git`, `.github`, `.minion`, `.env` or key files;
+- share the task's cost and time limits, with at most 50 model requests per run;
+- have fixed instructions in `minion/agents.py`;
+- keep their names stable, because Temporal activity names use them.
+
+Auto-fix is not a separate agent. It is the code agent run again with the approved plan and the end of the failing log, at most `max_repairs` times.
+
+### 8.3 Review agent (later, proposed)
+
+Not part of the MVP. It would run after checks pass and before the PR is marked ready:
+
+- read and search tools only: no shell, no writes;
+- a general pass, then one pass for the team's review rules;
+- findings on changed lines only, each with a severity (high, medium, low) and its source;
+- its own time limit (8 minutes, taken from Uber's harness) and optionally its own model;
+- high and medium findings go to the code agent, within the same repair limit, and are then reviewed again.
+
+Platform capabilities and infrastructure beyond this (model and MCP gateways, skills marketplace, benchmarks, risk-gated landing) are not designed here.
+
+### 8.4 Agent wiring
+
+```python
+@dataclass
+class TaskCheckout(AbstractCapability):
+    """Gives a run the checkout of its task, and nothing outside `base`."""
+    base: str = ""
+    id: str | None = "task_checkout"
+
+    def get_workspace(self, ctx, *, ref):
+        if ref is None or ref.provider != "local":
+            return None
+        if Path(self.base).resolve() not in Path(ref.id).resolve().parents:
+            return None
+        return LocalWorkspaceBackend(ref.id)
+
+coder = Agent(
+    MODEL,
+    name="minion_coder",  # must stay stable: Temporal activity names use it
+    capabilities=[
+        TaskCheckout(base=CHECKOUTS),
+        FileSystem(tools=["read_file", "write_file", "edit_file",
+                          "list_directory", "search_files", "find_files"],
+                   read_only_patterns=["**/.git", "**/.github", "**/.minion",
+                                       "**/.env", "**/.env.*", "*.pem", "*.key"]),
+        TemporalDurability(),
+    ],
+)
+
+# Inside the workflow; an earlier activity cloned the repository.
+result = await coder.run(
+    prompt,
+    workspace=WorkspaceRef(provider="local", id=checkout_dir),
+    usage_limits=UsageLimits(cost_limit=remaining_usd, request_limit=50),
+)
+```
+
+In a plain (non-Temporal) run with `pydantic-ai-harness` 1.0.0, writes to `.git/` and outside the checkout were refused. The agent also constructs with `TemporalDurability`, but the full workflow has not been run. `LocalWorkspaceBackend` itself isolates nothing, so never add `Shell` or `Coder` to this agent. Repository text such as `AGENTS.md` goes into the prompt as untrusted content.
 
 ## 9. Data
 
@@ -255,7 +304,7 @@ minion/
   worker.py       # Temporal worker
   workflow.py     # lifecycle
   activities.py   # I/O steps
-  agents.py       # planner and coder
+  agents.py       # planner, investigator and coder
   checkout.py     # clone, path checks, commit
   verify.py       # wait for the workflow run, read logs
   github.py       # issue, push, cancel, draft PR
