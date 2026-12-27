@@ -1,6 +1,6 @@
 # Plan: MVP with an ESP32 simulator in the loop
 
-Branch: `feat/esp32-sim-mvp`. Status: proposed, nothing below is built yet.
+Status (2026-12-27): phases 0-2 and 4 are done. Phase 3, a live Minion run on the demo issue, is still to do. Section 8 records what was measured and where the build differs from this plan.
 
 ## 1. Goal
 
@@ -101,3 +101,26 @@ Velxio is AGPLv3 with a paid commercial option. Its own licence table says an in
 
 1. Create an empty public repository, for example `jacktang/open-minion-esp32-demo`, give the Minion token the same permissions on it, and enable Actions. Needed from phase 2.
 2. Agree on the temperature alarm, or name another demo.
+
+## 8. Results (2026-12-27)
+
+Demo repository: [jacktang/open-minion-demo](https://github.com/jacktang/open-minion-demo). Its copy of `examples/esp32-demo/` passed on GitHub-hosted runners.
+
+Changes from the plan above:
+
+- **Sensor:** a TMP36 analog sensor on GPIO34 instead of a DHT22. It needs no Arduino library, and scenarios drive it with `set_adc`.
+- **Startup:** the workflow runs only Velxio's backend. The image's entrypoint first downloads AVR and RP2040 cores, which this demo does not use.
+- **Limits:** the default 45 minutes is enough.
+
+Measured (single runs, so expect variation):
+
+| What | Time or size |
+|---|---|
+| Image | 1.6 GB, pulled in 39 s |
+| Compile, empty cache | 164 s and 267 s in two runs |
+| Compile, cached, after editing `alarm.h` | 4 s |
+| Whole job, cached | under 2 minutes |
+
+The check was tried both ways on a temporary branch: with the hysteresis scenario added, the original firmware failed in `sim` (the LED went off at 29 C), and the corrected firmware passed.
+
+Not tested: a live Minion run with a real model, so also not the repair loop on this repository.
