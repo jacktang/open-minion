@@ -90,9 +90,15 @@ Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git and the [Temporal CLI]
 1. Add `.minion/config.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
 2. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
 
-**Credentials.** Set `ANTHROPIC_API_KEY` (or your provider's key) and one of:
+**Settings.** Copy the example file and fill in a model key and GitHub access:
 
-- a GitHub App: `MINION_GITHUB_APP_ID` and `MINION_GITHUB_APP_KEY` (path to the private key), with Contents, Pull requests and Actions read and write, and Issues read; or
+```bash
+cp .env.example .env
+```
+
+`minion` reads `.env` from the directory you run it in; variables already set in your shell take precedence. Never commit it. For GitHub, use either:
+
+- a GitHub App (`MINION_GITHUB_APP_ID`, `MINION_GITHUB_APP_KEY`) with Contents, Pull requests and Actions read and write, and Issues read; or
 - `MINION_GITHUB_TOKEN`, a fine-grained token for that one repository with the same permissions, for a trial.
 
 **Run**, in three terminals:
