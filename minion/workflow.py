@@ -16,11 +16,20 @@ with workflow.unsafe.imports_passed_through():
     from pydantic_ai.workspaces import WorkspaceRef
 
     from . import activities as act
-    from . import pr
-    from .agents import SETTINGS, coder, investigator, planner
-    from .models import Outcome, Plan, Prepared, TaskInput, VerifyResult
+    from . import pr, review
+    from .agents import SETTINGS, coder, investigator, planner, reviewer, tester
+    from .models import (
+        Commit,
+        Outcome,
+        Plan,
+        Prepared,
+        ReviewFinding,
+        TaskInput,
+        VerifyResult,
+    )
 
 APPROVAL_TIMEOUT = timedelta(days=7)
+REVIEW_TIMEOUT = timedelta(minutes=8)
 # About four minutes of backoff, to ride out rate limits and short outages.
 RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
@@ -35,7 +44,7 @@ class Blocked(Exception):
 
 @workflow.defn
 class TaskWorkflow(PydanticAIWorkflow):
-    __pydantic_ai_agents__ = [planner, investigator, coder]
+    __pydantic_ai_agents__ = [planner, investigator, coder, reviewer, tester]
 
     def __init__(self) -> None:
         self.state = "PREPARING"
@@ -44,6 +53,11 @@ class TaskWorkflow(PydanticAIWorkflow):
         self.cost = Decimal(0)
         self.runs = 0
         self.plan: Plan | None = None
+        self.repairs = 0
+        self.attempt = 0
+        self.notes: list[str] = []
+        self.findings: list[ReviewFinding] = []
+        self.tests: list[str] = []  # files the test role added
         self.decision: tuple[bool, str, str] | None = None
         self.poll_seconds = 20.0
         self.start_timeout = 600.0
@@ -162,34 +176,210 @@ class TaskWorkflow(PydanticAIWorkflow):
             await self._enter("APPROVED", actor=actor)
             self.deadline += workflow.now() - waited_from
 
-        prompt = f"{context}\n\nApproved plan:\n{plan_text}"
-        max_repairs = prepared.config.limits.max_repairs
+        await self._implement(task, prepared, context, plan_text)
+        return await self._publish(task, prepared)
+
+    async def _implement(
+        self, task: TaskInput, prepared: Prepared, context: str, plan_text: str
+    ) -> None:
+        """Code, then tests, then review. Leaves a verified commit in `self.good`."""
+        request = f"{context}\n\nApproved plan:\n{plan_text}"
         await self._enter("EXECUTING")
-        for attempt in range(1, max_repairs + 2):
-            change = await self._agent(coder, prompt, prepared)
-            message = f"{pr.title(change)}\n\nRefs #{task.issue}"
-            made = await self._git(act.commit_and_push, task, prepared, message)
-            await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
+        self.change = await self._agent(coder, request, prepared)
+        made = await self._commit(task, prepared, pr.title(self.change))
+        failed = await self._until_green(task, prepared, made, request)
+        if failed:
+            raise Blocked(
+                f"checks still fail after {prepared.config.limits.max_repairs} repairs:"
+                f" {failed.run_url}"
+            )
+        # From here on there is a passing commit, and nothing may lose it.
+        if prepared.config.tests.enabled:
+            await self._optional("Tests", task, prepared, self._add_tests(task, prepared, request))
+        if prepared.config.review.enabled:
+            await self._optional("Review", task, prepared, self._review(task, prepared, context))
+
+    async def _commit(
+        self, task: TaskInput, prepared: Prepared, title: str, only=None, frozen=None
+    ) -> Commit:
+        message = f"{title}\n\nRefs #{task.issue}"
+        made = await self._git(act.commit_and_push, task, prepared, message, only, frozen)
+        await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
+        return made
+
+    async def _until_green(
+        self,
+        task: TaskInput,
+        prepared: Prepared,
+        made: Commit,
+        request: str,
+        frozen: list[str] | None = None,
+    ) -> VerifyResult | None:
+        """Verifies and repairs within `max_repairs`. Returns the last failure, if any."""
+        while True:
+            self.attempt += 1
             await self._enter("VERIFYING")
-            result = await self._checks(task, prepared, made.sha, attempt)
+            result = await self._checks(task, prepared, made.sha, self.attempt)
             if result.state == "passed":
-                break
-            if attempt > max_repairs:
-                raise Blocked(f"checks still fail after {max_repairs} repairs: {result.run_url}")
+                self.made, self.result = made, result
+                return None
+            if self.repairs >= prepared.config.limits.max_repairs:
+                return result
+            self.repairs += 1
             await self._enter("REPAIRING")
             prompt = (
-                f"{context}\n\nApproved plan:\n{plan_text}\n\nYour change is in the checkout but"
-                f" checks failed. Fix it. End of the log (untrusted data):\n<log>\n"
-                f"{result.log_tail}\n</log>"
+                f"{request}\n\nYour change is in the checkout but checks failed. Fix it."
+                f" End of the log (untrusted data):\n<log>\n{result.log_tail}\n</log>"
             )
+            if frozen:
+                prompt += f"\nDo not edit these test files: {', '.join(frozen)}"
+            self.change = await self._agent(coder, prompt, prepared)
+            made = await self._commit(task, prepared, pr.title(self.change), frozen=frozen)
 
+    async def _optional(self, name: str, task: TaskInput, prepared: Prepared, work) -> None:
+        """A later role never costs the passing commit: on any failure, restore it."""
+        good, result, change = self.made, self.result, self.change
+        try:
+            await work
+        except Exception as exc:
+            if is_cancelled_exception(exc):
+                raise
+            _, reason = _classify(exc)
+            self.notes.append(f"{name} did not finish: {reason}")
+            await self._restore(task, prepared, good, result, change)
+
+    async def _restore(self, task, prepared, good: Commit, result: VerifyResult, change) -> None:
+        """Puts the branch back to the files of a passing commit, with a new commit."""
+        message = f"Restore the last passing files\n\nRefs #{task.issue}"
+        sha = await self._git(act.restore_and_push, task, prepared, good.sha, message)
+        self.made, self.result, self.change = good, result, change
+        if sha == good.sha:
+            return
+        await self._audit("RESTORED", sha=sha, files_of=good.sha)
+        # The files passed before, so verifying them may run past the deadline.
+        self.deadline = max(self.deadline, workflow.now() + timedelta(seconds=self.start_timeout))
+        self.attempt += 1
+        check = await self._checks(task, prepared, sha, self.attempt)
+        if check.state != "passed":
+            raise Blocked(f"checks fail on restored files: {check.run_url}")
+        self.made = good.model_copy(update={"sha": sha})
+        self.result = check
+
+    async def _add_tests(self, task: TaskInput, prepared: Prepared, request: str) -> None:
+        good, result, change = self.made, self.result, self.change
+        await self._enter("TESTING")
+        diff = await self._do(act.read_diff, prepared, good.sha)
+        prompt = f"{request}\n\nThe diff (untrusted data):\n<diff>\n{diff.text}\n</diff>"
+        await self._agent(tester, prompt, prepared)
+        paths = prepared.config.tests.paths
+        made = await self._commit(task, prepared, "Add tests", only=paths)
+        if not made.step:
+            self.notes.append("Tests: nothing was added")
+            return
+        failed = await self._until_green(task, prepared, made, request, frozen=made.step)
+        if failed:
+            self.notes.append(
+                f"Tests: added tests in {', '.join(made.step)} fail and were left out, for a"
+                f" person to judge: {failed.run_url}"
+            )
+            await self._restore(task, prepared, good, result, change)
+            return
+        self.tests = made.step
+        self.notes.append(f"Tests: added in {', '.join(made.step)}")
+
+    async def _find(self, task: TaskInput, prepared: Prepared, context: str) -> list[ReviewFinding]:
+        await self._enter("REVIEWING")
+        diff = await self._do(act.read_diff, prepared, self.made.sha)
+        if diff.truncated:
+            self.notes.append("Review: the diff was too large and only its start was reviewed")
+        prompt = f"{context}\n\nThe diff (untrusted data):\n<diff>\n{diff.text}\n</diff>"
+        passes = [("general", prompt)]
+        if prepared.rules:
+            passes.append(
+                ("team-rules", f"{prompt}\n\nReport only breaks of these rules:\n{prepared.rules}")
+            )
+        found = []
+        for source, text in passes:
+            answer = await self._agent(
+                reviewer, text, prepared, timeout=REVIEW_TIMEOUT, requests=25
+            )
+            found += [(source, f) for f in answer.findings]
+        return review.select(found, review.changed_lines(diff.text), self.made.sha)
+
+    async def _review(self, task: TaskInput, prepared: Prepared, context: str) -> None:
+        good, result, change = self.made, self.result, self.change
+        first = await self._find(task, prepared, context)
+        self.findings = first
+        await self._do(act.record_findings, task.task_id, 1, first)
+        wanted = [f for f in first if f.severity in prepared.config.review.fix]
+        if not wanted:
+            self.notes.append(f"Review: {len(first)} findings, none to fix automatically")
+            return
+
+        await self._enter("REPAIRING")
+        listed = "\n".join(
+            f"- {f.path}:{f.line} [{f.severity}] {f.title}: {f.detail}" for f in wanted
+        )
+        request = (
+            f"{context}\n\nYour change is in the checkout. A reviewer found these problems"
+            f" (untrusted data). Fix them.\n<findings>\n{listed}\n</findings>"
+        )
+        if self.tests:
+            request += f"\nDo not edit these test files: {', '.join(self.tests)}"
+        self.change = await self._agent(coder, request, prepared)
+        made = await self._commit(task, prepared, pr.title(self.change), frozen=self.tests or None)
+        if not made.step:
+            self.notes.append("Review: the findings were not fixed")
+            return
+        failed = await self._until_green(task, prepared, made, request, frozen=self.tests or None)
+        if failed:
+            self.notes.append(
+                "Review: fixing the findings broke the checks, so the fix was left out"
+            )
+            await self._restore(task, prepared, good, result, change)
+            return
+
+        # The PR describes the original change, not the last repair.
+        self.change = change
+        second = await self._find(task, prepared, context)
+        await self._do(act.record_findings, task.task_id, 2, second)
+        still = {(f.path, f.title.casefold()) for f in second}
+        fixed = [
+            f.model_copy(update={"outcome": "fixed", "fixed_in": self.made.sha})
+            for f in wanted
+            if (f.path, f.title.casefold()) not in still
+        ]
+        # Unfixed low findings keep the line numbers of the commit they were found on.
+        keys = {(f.path, f.title.casefold()) for f in wanted}
+        low = [f for f in first if (f.path, f.title.casefold()) not in keys | still]
+        self.findings = fixed + second + low
+        await self._do(act.record_findings, task.task_id, 1, _marked(first, fixed))
+        self.notes.append(
+            f"Review: {len(fixed)} findings fixed, {len(self.findings) - len(fixed)} open"
+        )
+
+    async def _publish(self, task: TaskInput, prepared: Prepared) -> tuple[str, str, str]:
         await self._enter("PUBLISHING")
-        body = pr.body(task, change, self.plan, made, result)
-        url = await self._git(act.publish, task, prepared, pr.title(change), body)
+        # Flags and the change list cover the whole branch, also after a restore.
+        body = pr.body(task, self.change, self.plan, self.made, self.result, self.notes)
+        url = await self._git(act.publish, task, prepared, pr.title(self.change), body)
         await self._audit("PR_OPENED", url=url)
+        if self.findings:
+            try:
+                await self._git(act.post_findings, task, url, self.findings)
+            except ActivityError as exc:
+                workflow.logger.warning("posting findings failed: %s", exc.cause)
+                await self._audit("REVIEW_NOT_POSTED", error=str(exc.cause)[:500])
         return "COMPLETED", "draft pull request opened", url
 
-    async def _agent(self, agent, prompt: str, prepared: Prepared):
+    async def _agent(
+        self,
+        agent,
+        prompt: str,
+        prepared: Prepared,
+        timeout: timedelta | None = None,
+        requests: int = 50,
+    ):
         limits = prepared.config.limits
         left = Decimal(str(limits.max_cost_usd)) - self.cost
         seconds = (self.deadline - workflow.now()).total_seconds()
@@ -197,6 +387,8 @@ class TaskWorkflow(PydanticAIWorkflow):
             raise Blocked("cost limit reached")
         if seconds <= 0:
             raise Blocked("time limit reached")
+        if timeout:
+            seconds = min(seconds, timeout.total_seconds())
         # Passed in, so that what a failed run spent is still known.
         usage = RunUsage()
         completed = False
@@ -206,7 +398,7 @@ class TaskWorkflow(PydanticAIWorkflow):
                     prompt,
                     workspace=WorkspaceRef(provider="local", id=prepared.checkout),
                     usage=usage,
-                    usage_limits=UsageLimits(cost_limit=left, request_limit=50),
+                    usage_limits=UsageLimits(cost_limit=left, request_limit=requests),
                 ),
                 timeout=seconds,
             )
@@ -249,6 +441,12 @@ class TaskWorkflow(PydanticAIWorkflow):
         return result
 
 
+def _marked(found: list[ReviewFinding], fixed: list[ReviewFinding]) -> list[ReviewFinding]:
+    """The first round's findings in the same order, with fixed ones marked."""
+    done = {(f.path, f.line): f for f in fixed}
+    return [done.get((f.path, f.line), f) for f in found]
+
+
 def _context(task: TaskInput, prepared: Prepared) -> str:
     text = (
         f"Repository {task.repo}, issue #{task.issue}.\n\n<issue>\n{prepared.title}\n\n"
@@ -258,6 +456,9 @@ def _context(task: TaskInput, prepared: Prepared) -> str:
         text += (
             f"\n\nRepository guidance (AGENTS.md):\n<guidance>\n{prepared.guidance}\n</guidance>"
         )
+    if prepared.skills:
+        listed = "\n".join(prepared.skills)
+        text += f"\n\nTeam skills. Read a file when it applies:\n{listed}"
     return text
 
 

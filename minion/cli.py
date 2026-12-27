@@ -160,6 +160,18 @@ def logs(task_id: str) -> None:
 
 
 @app.command()
+def findings(task_id: str) -> None:
+    """Review findings and whether they were fixed."""
+    _task(task_id)
+    sql = "SELECT * FROM findings WHERE task_id = ? ORDER BY round, seq"
+    for f in _store().query(sql, [task_id]):
+        typer.echo(
+            f"round {f['round']}  {f['severity']:<6} {f['outcome']:<5} {f['path']}:{f['line']}"
+            f"  {f['title']} ({f['source']})"
+        )
+
+
+@app.command()
 def plan(task_id: str) -> None:
     """Show the plan (or the investigation report)."""
     _task(task_id)

@@ -1,0 +1,87 @@
+"""The review loop and the test role, on the whole workflow."""
+
+from minion import settings
+
+from .test_lifecycle import CONFIG, make_repo, pytestmark, scenario, store  # noqa: F401
+
+REVIEW = CONFIG + "review:\n  enabled: true\n"
+TESTS = CONFIG + "tests:\n  enabled: true\n"
+RULES = {".minion/review/rules.md": "- Name every number.\n"}
+
+
+def run(fake, check):
+    async def body(handle, task):
+        outcome = await handle.result()
+        assert outcome.state == "COMPLETED", outcome.reason
+        [made] = fake.pulls
+        check(task, made, lambda path: fake.git("show", f"{made['head']}:{path}"))
+
+    scenario(body)
+
+
+def findings(task):
+    sql = "SELECT * FROM findings WHERE task_id = ? AND round = 1 ORDER BY seq"
+    return store().query(sql, [task.task_id])
+
+
+def test_fixes_findings_and_posts_them(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, config=REVIEW, extra=RULES)
+
+    def check(task, made, show):
+        assert "# checked" in show("calc.py")
+        assert "1 findings fixed, 1 open" in made["body"]
+        rows = findings(task)
+        assert [(r["source"], r["outcome"], r["line"]) for r in rows] == [
+            ("general", "fixed", 2),
+            ("team-rules", "open", 4),
+        ]
+        comments = [c for r in fake.reviews for c in r["comments"]]
+        assert {c["path"] for c in comments} == {"calc.py", "test_calc.py"}
+        assert all(r["event"] == "COMMENT" for r in fake.reviews)
+        assert "Fixed in " in comments[0]["body"] + comments[1]["body"]
+        assert not any("@you" in c["body"] for c in comments)
+
+    run(fake, check)
+
+
+def test_a_fix_that_breaks_checks_is_left_out(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, title="badfix", config=REVIEW)
+
+    def check(task, made, show):
+        assert "return a + b" in show("calc.py") and "# checked" not in show("calc.py")
+        assert "broke the checks" in made["body"] and "| unit | PASS |" in made["body"]
+        [row] = findings(task)
+        assert row["outcome"] == "open"
+
+    run(fake, check)
+
+
+def test_tester_adds_tests(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, config=TESTS)
+
+    def check(task, made, show):
+        assert "test_more" in show("tests/test_more.py")
+        assert "Tests: added in tests/test_more.py" in made["body"]
+
+    run(fake, check)
+
+
+def test_failing_new_test_is_left_out_and_reported(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, title="badtest", config=TESTS)
+
+    def check(task, made, show):
+        assert "tests/test_more.py" not in fake.git("ls-tree", "-r", "--name-only", made["head"])
+        assert "were left out" in made["body"]
+        assert not (settings.load().checkouts / task.task_id).exists()
+
+    run(fake, check)
+
+
+def test_tester_cannot_change_source(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, title="sneaky", config=TESTS)
+
+    def check(task, made, show):
+        assert "return a + b" in show("calc.py")
+        assert "test role changed non-test files" in made["body"]
+
+    run(fake, check)

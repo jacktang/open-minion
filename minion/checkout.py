@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from .models import Commit
+from .review import is_test
 
 FORBIDDEN = (".github", ".minion")
 FLAGGED_NAMES = {
@@ -91,8 +92,56 @@ def flagged(path: str) -> bool:
     )
 
 
-def commit(checkout: Path, base_sha: str, message: str) -> Commit:
-    """Commit what the agent wrote, after checking the paths against the base commit."""
+def list_at(checkout: Path, sha: str, directory: str) -> list[str]:
+    """Markdown files directly in `directory` at `sha`."""
+    names = git(checkout, "ls-tree", "--name-only", "-z", sha, "--", f"{directory}/")
+    return sorted(n for n in names.split("\0") if n.endswith(".md"))
+
+
+def diff(checkout: Path, old: str, new: str) -> str:
+    return git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", old, new)
+
+
+def head(checkout: Path) -> str:
+    return git(checkout, "rev-parse", "HEAD").strip()
+
+
+def restore(checkout: Path, good_sha: str, message: str) -> str:
+    """A new commit with the files of `good_sha`. History is not rewritten."""
+    git(checkout, "read-tree", "-u", "--reset", good_sha)
+    git(checkout, "clean", "-fdxq")
+    if git(checkout, "status", "--porcelain").strip():
+        _commit(checkout, message)
+    return head(checkout)
+
+
+def _commit(checkout: Path, message: str) -> None:
+    git(
+        checkout,
+        "-c",
+        "user.name=Open Minion",
+        "-c",
+        "user.email=open-minion@users.noreply.github.com",
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "-m",
+        message,
+    )
+
+
+def commit(
+    checkout: Path,
+    base_sha: str,
+    message: str,
+    only: list[str] | None = None,
+    frozen: list[str] | None = None,
+) -> Commit:
+    """Commit what the agent wrote, after checking the paths against the base commit.
+
+    `only` limits what this commit may touch to test paths, and `frozen` names files it
+    must leave alone. Both are compared with the previous commit.
+    """
     # `--force`: nothing has run here, so every ignored file is one the agent wrote.
     git(checkout, "add", "--all", "--force")
     changed = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", base_sha)
@@ -101,21 +150,17 @@ def commit(checkout: Path, base_sha: str, message: str) -> Commit:
         raise NoChanges("the agent made no changes")
     if bad := [p for p in paths if forbidden(p)]:
         raise ForbiddenChange(f"forbidden paths changed: {', '.join(bad)}")
+    new = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
+    step = [p for p in new.split("\0") if p]
+    if only is not None and (bad := [p for p in step if not is_test(p, only)]):
+        raise ForbiddenChange(f"the test role changed non-test files: {', '.join(bad)}")
+    if bad := sorted(set(step) & set(frozen or [])):
+        raise ForbiddenChange(f"the tester's files were changed: {', '.join(bad)}")
     if git(checkout, "status", "--porcelain").strip():
-        git(
-            checkout,
-            "-c",
-            "user.name=Open Minion",
-            "-c",
-            "user.email=open-minion@users.noreply.github.com",
-            "commit",
-            "--quiet",
-            "--no-verify",
-            "-m",
-            message,
-        )
-    sha = git(checkout, "rev-parse", "HEAD").strip()
-    return Commit(sha=sha, changed=paths, flagged=[p for p in paths if flagged(p)])
+        _commit(checkout, message)
+    return Commit(
+        sha=head(checkout), changed=paths, step=step, flagged=[p for p in paths if flagged(p)]
+    )
 
 
 def push(checkout: Path, sha: str, branch: str, token: str | None) -> None:

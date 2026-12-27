@@ -27,10 +27,33 @@ class Limits(Strict):
     max_repairs: int = Field(default=2, ge=0, le=5)
 
 
+class ReviewConfig(Strict):
+    enabled: bool = False
+    fix: list[Severity] = ["high", "medium"]
+
+
+DEFAULT_TEST_PATHS = [
+    "tests/**",
+    "**/tests/**",
+    "test/**",
+    "**/test/**",
+    "test_*",
+    "*_test.*",
+    "*.test.*",
+]
+
+
+class TestsConfig(Strict):
+    enabled: bool = False
+    paths: list[str] = Field(default=DEFAULT_TEST_PATHS, min_length=1)
+
+
 class RepoConfig(Strict):
     version: Literal[1]
     verify: VerifyConfig
     limits: Limits = Limits()
+    review: ReviewConfig = ReviewConfig()
+    tests: TestsConfig = TestsConfig()
 
 
 class TaskInput(BaseModel):
@@ -52,6 +75,8 @@ class Prepared(BaseModel):
     branch: str
     checkout: str
     config: RepoConfig
+    rules: str = ""
+    skills: list[str] = []
 
 
 class Plan(BaseModel):
@@ -73,6 +98,32 @@ class Change(BaseModel):
     risks: list[str]
 
 
+class Finding(BaseModel):
+    path: str
+    line: int
+    severity: Severity
+    title: str
+    detail: str
+
+
+class Findings(BaseModel):
+    findings: list[Finding]
+
+
+class ReviewFinding(Finding):
+    """A finding as Minion records it. `source`, `sha` and `outcome` are set by code."""
+
+    source: str
+    sha: str
+    outcome: Literal["open", "fixed"] = "open"
+    fixed_in: str = ""
+
+
+class Diff(BaseModel):
+    text: str
+    truncated: bool = False
+
+
 class Check(BaseModel):
     step: str
     status: CheckStatus
@@ -90,6 +141,7 @@ class Commit(BaseModel):
     sha: str
     flagged: list[str]
     changed: list[str]
+    step: list[str] = []  # what this commit changed
 
 
 class Outcome(BaseModel):

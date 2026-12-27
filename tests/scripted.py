@@ -16,10 +16,23 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 
     if "files" in fields:
         return done(summary="Fix add", files=["calc.py"], risks=["none"], tests=["test_add"])
+    if "findings" in fields and "suggested_next_steps" not in fields:
+        return done(findings=_review(prompt))
     if "findings" in fields:
         return done(summary="add subtracts", findings=["calc.py"], suggested_next_steps=["fix"])
     if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):
         return done(title="Fix add @someone", summary="Fixes #1 by adding", risks=[])
+    if "Write only test files" in (info.instructions or ""):
+        return _tests(prompt)
+    if "A reviewer found these problems" in prompt:
+        # "badfix" breaks the checks, and keeps breaking them on every repair.
+        operator = "*" if "badfix" in prompt else "+"
+        text = f"def add(a, b):\n    return a {operator} b  # checked\n"
+        return ModelResponse(
+            parts=[ToolCallPart("write_file", {"path": "calc.py", "content": text})]
+        )
+    if "badfix" in prompt and "# checked" in prompt:
+        return done(title="x", summary="x", risks=[])
     if "forbidden" in prompt:
         path, content = ".GitHub/workflows/x.yml", "on: push\n"
     else:
@@ -30,6 +43,36 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if path == "calc.py":
         calls.append(ToolCallPart("write_file", {"path": "test_calc.py", "content": TEST}))
     return ModelResponse(parts=calls)
+
+
+def _finding(path, line, severity, title):
+    return {"path": path, "line": line, "severity": severity, "title": title, "detail": "Fix @you"}
+
+
+def _review(prompt: str) -> list[dict]:
+    if "only breaks of these rules" in prompt:
+        return [_finding("test_calc.py", 4, "low", "Name the numbers")]
+    found = [_finding("calc.py", 99, "high", "Not a changed line")]
+    if "# checked" not in prompt:
+        found.append(_finding("calc.py", 2, "high", "Unchecked add"))
+    return found
+
+
+def _tests(prompt: str) -> ModelResponse:
+    path, expected = "tests/test_more.py", 2
+    if "badtest" in prompt:
+        expected = 99
+    if "sneaky" in prompt:
+        path = "calc.py"
+    text = (
+        "import sys\n\nsys.path.insert(0, '.')\nfrom calc import add\n\n\n"
+        f"def test_more():\n    assert add(1, 1) == {expected}\n"
+    )
+    write = ToolCallPart("write_file", {"path": path, "content": text})
+    if "/" in path:
+        folder = ToolCallPart("create_directory", {"path": "tests"})
+        return ModelResponse(parts=[folder, write])
+    return ModelResponse(parts=[write])
 
 
 model = FunctionModel(_respond, model_name="scripted")

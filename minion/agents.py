@@ -1,6 +1,6 @@
-"""The planner and coder. The only module that imports the agent libraries.
+"""The agent roles. The only module that imports the agent libraries.
 
-Both have file tools only. Never add `Shell` or `Coder`: the workspace is a directory on
+All have file tools only. Never add `Shell` or `Coder`: the workspace is a directory on
 the worker, which holds the credentials and must not run repository code.
 """
 
@@ -19,7 +19,7 @@ from temporalio.common import RetryPolicy
 from temporalio.workflow import ActivityConfig
 
 from . import settings
-from .models import Change, Plan, Report
+from .models import Change, Findings, Plan, Report
 
 SETTINGS = settings.load()
 
@@ -104,6 +104,29 @@ coder = Agent(
     name="minion_coder",
     output_type=Change,
     instructions=INSTRUCTIONS + " Make the smallest change that resolves the issue, with tests.",
+    capabilities=_capabilities(WRITE_TOOLS),
+    defer_model_check=True,
+)
+
+reviewer = Agent(
+    _model(SETTINGS.review_model),
+    name="minion_reviewer",
+    output_type=Findings,
+    instructions=INSTRUCTIONS
+    + " Review the diff for bugs and risks. Report only real problems, each on a line the diff"
+    " added or changed, with the line number in the new file. Report nothing if there is none."
+    " Do not write files.",
+    capabilities=_capabilities(READ_TOOLS),
+    defer_model_check=True,
+)
+
+tester = Agent(
+    _model(SETTINGS.model),
+    name="minion_tester",
+    output_type=Change,
+    instructions=INSTRUCTIONS
+    + " Add missing tests for the diff and try inputs that could break it. Write only test files."
+    " Do not change source code.",
     capabilities=_capabilities(WRITE_TOOLS),
     defer_model_check=True,
 )

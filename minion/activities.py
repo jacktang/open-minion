@@ -8,12 +8,16 @@ import httpx
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from . import checkout, config, settings, verify
+from . import checkout, config, pr, settings, verify
 from .github import GitHub
-from .models import Commit, Prepared, TaskInput, VerifyResult
+from .models import Commit, Diff, Prepared, ReviewFinding, TaskInput, VerifyResult
 from .store import Store
 
 GUIDANCE_CHARS = 20_000
+RULES_CHARS = 20_000
+DIFF_CHARS = 60_000
+RULES_DIR = ".minion/review"
+SKILLS_DIR = ".minion/skills"
 
 
 def _settings():
@@ -99,7 +103,10 @@ def prepare(task: TaskInput) -> Prepared:
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     guidance = checkout.read_at(path, base_sha, "AGENTS.md") or ""
+    rules, skills = _team_files(path, base_sha)
     return Prepared(
+        rules=rules,
+        skills=skills,
         title=issue["title"],
         body=issue.get("body") or "",
         guidance=guidance[:GUIDANCE_CHARS],
@@ -111,6 +118,20 @@ def prepare(task: TaskInput) -> Prepared:
     )
 
 
+def _team_files(path: Path, sha: str) -> tuple[str, list[str]]:
+    """Review rules and a one-line index of skills, both as of the base commit."""
+    rules = [
+        f"## {name}\n{checkout.read_at(path, sha, name) or ''}"
+        for name in checkout.list_at(path, sha, RULES_DIR)
+    ]
+    skills = []
+    for name in checkout.list_at(path, sha, SKILLS_DIR):
+        lines = (checkout.read_at(path, sha, name) or "").strip().splitlines()
+        first = lines[0].lstrip("# ")[:200] if lines else ""
+        skills.append(f"{name}: {first}")
+    return "\n\n".join(rules)[:RULES_CHARS], skills[:30]
+
+
 @activity.defn
 @blocking
 def push_base(task: TaskInput, prepared: Prepared) -> None:
@@ -120,11 +141,55 @@ def push_base(task: TaskInput, prepared: Prepared) -> None:
 
 @activity.defn
 @blocking
-def commit_and_push(task: TaskInput, prepared: Prepared, message: str) -> Commit:
+def commit_and_push(
+    task: TaskInput,
+    prepared: Prepared,
+    message: str,
+    only: list[str] | None = None,
+    frozen: list[str] | None = None,
+) -> Commit:
     path = Path(prepared.checkout)
-    made = checkout.commit(path, prepared.base_sha, message)
+    made = checkout.commit(path, prepared.base_sha, message, only, frozen)
     checkout.push(path, made.sha, prepared.branch, _github().token(task.repo))
     return made
+
+
+@activity.defn
+@blocking
+def restore_and_push(task: TaskInput, prepared: Prepared, good_sha: str, message: str) -> str:
+    path = Path(prepared.checkout)
+    sha = checkout.restore(path, good_sha, message)
+    checkout.push(path, sha, prepared.branch, _github().token(task.repo))
+    return sha
+
+
+@activity.defn
+@blocking
+def read_diff(prepared: Prepared, sha: str) -> Diff:
+    text = checkout.diff(Path(prepared.checkout), prepared.base_sha, sha)
+    return Diff(text=text[:DIFF_CHARS], truncated=len(text) > DIFF_CHARS)
+
+
+@activity.defn
+def record_findings(task_id: str, round: int, findings: list[ReviewFinding]) -> None:
+    store = _store()
+    for seq, f in enumerate(findings):
+        store.finding(task_id, round, seq, f)
+
+
+@activity.defn
+@blocking
+def post_findings(task: TaskInput, pr_url: str, findings: list[ReviewFinding]) -> None:
+    number = int(pr_url.rstrip("/").split("/")[-1])
+    gh = _github()
+    for sha in dict.fromkeys(f.sha for f in findings):
+        mine = [(n, f) for n, f in enumerate(findings) if f.sha == sha]
+        comments = [
+            {"path": f.path, "line": f.line, "side": "RIGHT", "body": pr.comment(task, n, f)}
+            for n, f in mine
+        ]
+        marker = f"<!-- open-minion:{task.task_id}:{sha} -->"
+        gh.post_review(task.repo, number, sha, marker, "Open Minion review.", comments)
 
 
 @activity.defn
@@ -149,7 +214,9 @@ def record_checks(task_id: str, attempt: int, sha: str, result: VerifyResult) ->
 def record_usage(
     task_id: str, run: str, input_tokens: int, output_tokens: int, cost: float | None
 ) -> None:
-    _store().usage(task_id, run, _settings().model, input_tokens, output_tokens, cost)
+    settings_ = _settings()
+    model = settings_.review_model if run.endswith("minion_reviewer") else settings_.model
+    _store().usage(task_id, run, model, input_tokens, output_tokens, cost)
 
 
 @activity.defn
@@ -186,6 +253,10 @@ ALL = [
     prepare,
     push_base,
     commit_and_push,
+    restore_and_push,
+    read_diff,
+    record_findings,
+    post_findings,
     poll_checks,
     record_checks,
     record_usage,
