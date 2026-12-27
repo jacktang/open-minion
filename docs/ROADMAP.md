@@ -37,6 +37,8 @@ A stage does not pass if its own target is met but the merge rate falls below th
 
 ## 4. Stages
 
+Open Minion stays one factory agent and gains roles over time ([Design §8.3](DESIGN.md#83-agent-roles)): code (MVP), review and test (stage 2), maintenance (stage 4), and on-call (after stage 4, once there is a service in production to watch). The order after review can change with what the pilot's failures show.
+
 | Stage | Name | Question it answers | Users |
 |---|---|---|---|
 | 0 | MVP | Can it work at all? | Author |
@@ -61,11 +63,16 @@ Measure before adding features.
 
 **Review loop**
 
-- Review agent: read-only, findings on changed lines with severity and source ([Design §8.3](DESIGN.md#83-review-agent-later-proposed)).
+- Review agent: read-only, findings on changed lines with severity and source ([Design §8.3](DESIGN.md#84-review-agent-later-proposed)).
 - Team review rules in `.minion/review/`.
 - Auto-fix for high and medium findings, then a second review.
 - Answer review comments that people leave on the PR.
 - Team skills in `.minion/skills/`.
+
+**Test role**
+
+- Add missing tests for a diff and try inputs that break it. It changes tests only.
+- GitHub Actions still decides pass or fail.
 
 **Cloudflare Workers Builds**, for repositories that deploy to Workers ([docs](https://developers.cloudflare.com/workers/ci-cd/builds/)):
 
@@ -93,6 +100,7 @@ Measure before adding features.
 - A GitHub App install as the only repository setup.
 - A sandbox where the agent can run code, with no credentials inside.
 - Self-healing CI: repair a failed check on a Minion PR after it is opened.
+- Maintenance role: scheduled cleanups and upgrades, each as a draft PR.
 - Choice of model per agent, and a benchmark built from each team's merged PRs.
 - Audit log, data retention, and a choice of model providers.
 
@@ -107,6 +115,10 @@ This changes the MVP rule that Minion never merges, so it needs an explicit deci
 3. **Approve.** A second identity approves low-risk PRs on enrolled paths, for one commit only, and rechecks just before.
 
 **Exit for step 3:** at least 100 labelled PRs, none labelled low risk that a person rejected or had to revert.
+
+### Later: on-call role
+
+It starts from an alert instead of an issue, reads logs and recent changes, and suggests a cause. It changes nothing at first; a fix goes through the code role. It needs a service in production, its own read-only credentials and a security review. Judge it on time to mitigate, not on merged PRs.
 
 ## 5. What we will not build yet
 

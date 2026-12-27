@@ -208,7 +208,23 @@ All three:
 
 Auto-fix is not a separate agent. It is the code agent run again with the approved plan and the end of the failing log, at most `max_repairs` times.
 
-### 8.3 Review agent (later, proposed)
+### 8.3 Agent roles
+
+Open Minion is one factory agent with several roles. The roles share the workflow, budgets, task records, repository config and interface. Each has its own instructions, tools and permissions.
+
+| Role | Starts from | May change | Status |
+|---|---|---|---|
+| Code (with planner and investigator) | An issue | Its own `minion/**` branch | MVP |
+| Review | A diff | Nothing; it reports findings | Later (8.4) |
+| Test | A diff or a coverage gap | Tests only | Later |
+| Maintenance | A schedule | Its own `minion/**` branch | Later |
+| On-call | An alert | Nothing at first; it gathers evidence and suggests a cause | Later |
+
+- No role judges its own work. The reviewer does not share the coder's conversation, and the verify workflow, not the test role, decides pass or fail.
+- Permissions belong to the role and are enforced by the tools it is given, not by its instructions. Limiting the test role to test paths needs a new path rule.
+- On-call needs read access to production signals, which no other role gets. It needs its own credentials and security review.
+
+### 8.4 Review agent (later, proposed)
 
 Not part of the MVP. It would run after checks pass and before the PR is marked ready:
 
@@ -220,7 +236,7 @@ Not part of the MVP. It would run after checks pass and before the PR is marked 
 
 Platform capabilities and infrastructure beyond this (model and MCP gateways, skills marketplace, benchmarks, risk-gated landing) are not designed here.
 
-### 8.4 Agent wiring
+### 8.5 Agent wiring
 
 ```python
 @dataclass
