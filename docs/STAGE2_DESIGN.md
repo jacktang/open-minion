@@ -1,0 +1,212 @@
+# Stage 2 Design: Review Loop, Test Role and Workers Builds
+
+**Date:** 2026-12-27 · **Status:** Proposed, nothing built
+**Related:** [Roadmap](ROADMAP.md#stage-2-review-loop-and-cloudflare-workers-builds) · [MVP design](DESIGN.md)
+
+## 1. Goal and scope
+
+A reviewer gets a PR where the obvious problems are already fixed, and the rest are marked on the lines they concern.
+
+| In | Out |
+|---|---|
+| Review agent with team review rules | Marking PRs ready, approving or merging |
+| Auto-fix of high and medium findings | Reviewing PRs that people wrote |
+| Addressing people's comments on a Minion PR | Webhooks or automatic reaction to comments |
+| Test role | Web UI, sandbox |
+| Team skills | Maintenance and on-call roles |
+| Cloudflare Workers Builds as a second check | Deploying to production |
+
+The roadmap starts stage 2 after the pilot passes. The pilot's failures may change the order in section 10.
+
+## 2. Flow
+
+```mermaid
+flowchart TD
+    A[Code agent] --> B[Verify]
+    B -->|failed| A
+    B -->|passed| T[Test role adds tests]
+    T --> C[Verify]
+    C -->|failed| F[Code agent fixes source]
+    F --> C
+    C -->|passed| R[Review agent]
+    R -->|high or medium, first time| G[Code agent fixes findings]
+    G --> H[Verify, then review again]
+    H --> P[Open draft PR and post findings]
+    R -->|otherwise| P
+```
+
+Everything happens in the existing workflow, before the PR is opened. New states: `TESTING`, `REVIEWING`.
+
+**Limits.**
+
+- Failed checks: `max_repairs` (2) in total for the task, as today.
+- Findings: one fix round. This is separate from `max_repairs`, which differs from [MVP design §8.4](DESIGN.md#84-review-agent-later-proposed); otherwise failed checks would often leave no round for review.
+- Cost and time: the same task limits cover every role. Pilot data should set whether $5 and 45 minutes still fit.
+
+**The review never blocks a PR.** If the review agent fails or runs out of time, the PR opens and says "not reviewed". If a findings fix cannot pass checks, Minion adds a new commit restoring the last passing files, verifies it, and opens the PR with the findings still open. No history is rewritten.
+
+## 3. Review agent
+
+| | |
+|---|---|
+| Name | `minion_reviewer` |
+| Tools | Read and search only |
+| Sees | The issue, the diff, `AGENTS.md`, the checkout |
+| Does not see | The plan, or the code agent's conversation and summary |
+| Model | `MINION_REVIEW_MODEL`, default `MINION_MODEL` |
+| Limit | 8 minutes and 25 requests per pass |
+
+It runs twice: a **general** pass, then a **team rules** pass if `.minion/review/*.md` exists. Rules are read from the base commit.
+
+```python
+class Finding(BaseModel):
+    path: str
+    line: int          # line in the new version of the file
+    severity: Literal["high", "medium", "low"]
+    title: str
+    detail: str
+```
+
+Code, not the model, then:
+
+1. drops findings that are not on a changed line;
+2. sets `source` to `general` or `team-rules`;
+3. merges duplicates on the same line;
+4. keeps the 10 most severe.
+
+The diff is produced by a new activity with external diff and text conversion turned off, and is cut off past a size limit. A cut-off diff is stated in the PR.
+
+The second review after a fix checks whether each earlier finding is gone and reports new ones. It does not start another fix round.
+
+**Posting.** After the PR opens, findings are posted as one GitHub review of type `COMMENT`, each on its line. Fixed ones say which commit fixed them. The text goes through the same filter as the PR body, so it cannot mention people or close issues.
+
+## 4. People's comments on the PR
+
+```
+minion address TASK_ID
+```
+
+This starts a short new workflow for the same issue. There is no polling and no webhook.
+
+1. Read unresolved review comments and PR comments.
+2. **Keep only those from people with write access to the repository**, checked through the collaborator permission API. Anyone else's text never reaches the agent.
+3. Check out the current branch head, including commits people pushed.
+4. Run the code agent with those comments, then verify.
+5. Push a new commit and reply under each comment with what changed or why nothing did.
+
+Differences from a first run, each of which needs a test:
+
+- It never deletes the branch, whatever the outcome.
+- It never force-pushes. If the branch moved during the run, it stops as `BLOCKED`.
+- It does not resolve threads. The person who commented does.
+- It has its own cost and time limits, using the same values.
+
+## 5. Test role
+
+| | |
+|---|---|
+| Name | `minion_tester` |
+| Tools | Read, search, write |
+| May change | Test paths only |
+| Job | Add missing tests for the diff and try inputs that break it |
+
+- The path rule is enforced at commit time, like the protected paths: a change outside test paths rejects the test commit.
+- Test paths come from `.minion/config.yaml`, defaulting to `tests/**`, `test/**`, `test_*`, `*_test.*` and `*.test.*`.
+- If a new test fails, the code agent fixes the source. **It may not edit the tester's tests.** This also is checked at commit time.
+- A test that is wrong therefore cannot be "fixed" away. When repairs run out, Minion restores the last passing files and lists the failing test in the PR for a person to judge.
+
+GitHub Actions still decides pass or fail.
+
+## 6. Team skills
+
+Markdown files in `.minion/skills/`. The code, test and review agents get each file's name and first line, and read a file with their existing tools when it applies. No new tool or loader. `.minion/` is already read-only to agents.
+
+## 7. Cloudflare Workers Builds
+
+For repositories that deploy to Workers. GitHub Actions stays the verifier; the build is a second required check on the same commit.
+
+### 7.1 Settle first
+
+Preview builds run on every non-production branch, so agent-written code on `minion/**` is built **before any review**, and it can change its own build scripts. The build holds variables, secrets and a token that can deploy. The documentation lists five default variables and does not include the API token, but does not say the build command cannot reach it.
+
+**Test before building the feature:** in a throwaway account, have the build command print what it can reach: environment variable names, credential files and whether `wrangler whoami` succeeds. Also check for a way to limit preview builds by branch.
+
+| Result | Then |
+|---|---|
+| Nothing usable is reachable | Use Workers Builds as below |
+| The token or a secret is reachable | Use only an account with no production access, or build from our own Actions workflow without deploy rights |
+
+### 7.2 Design
+
+```yaml
+# .minion/config.yaml
+verify:
+  workflow: minion-verify.yml
+  required_steps: [format, lint, unit]
+  cloudflare_build:
+    worker: my-worker
+```
+
+- After a push, the worker asks the [Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) for the Worker's builds and picks the one whose `commit_hash` matches.
+- The result joins the checks as step `cloudflare-build`: `PASS`, `FAIL` or `NOT_RUN`. No build within the start timeout is `BLOCKED`.
+- On failure, the end of the build log goes to the code agent with the Actions log.
+- The preview URL: Cloudflare posts it on the PR itself. To confirm in the test, since the build may finish before the PR exists.
+- `wrangler.toml`, `wrangler.json`, `wrangler.jsonc` and `package.json` are added to the flagged files.
+
+The worker needs `CLOUDFLARE_ACCOUNT_ID` and a user-owned API token with Workers Builds Configuration (Edit) and Workers Scripts (Read). Edit is more than reading needs, so use a token only for this.
+
+## 8. Data and commands
+
+| Change | Detail |
+|---|---|
+| New table `findings` | task_id, round, seq, source, severity, path, line, title, outcome, comment_id |
+| `usage` | Record the model of each run, since the reviewer may differ |
+| `minion findings TASK_ID` | List findings and outcomes |
+| `minion address TASK_ID` | Section 4 |
+| `minion stats` | Adds the two review measures below |
+
+Measuring without a UI:
+
+- **Marked not useful:** share of posted findings with a 👎 reaction from someone with write access.
+- **Acted on:** share of findings on merged PRs that were fixed, by Auto-fix or by a person, without a 👎. Report the two kinds separately, because Auto-fix alone would flatter the number.
+
+A finding nobody reacts to counts as neither, so a low 👎 rate may only mean nobody is reacting.
+
+## 9. Configuration, security and compatibility
+
+```yaml
+review:
+  enabled: true
+  fix: [high, medium]   # empty list: report only
+tests:
+  enabled: false
+```
+
+- `.minion/config.yaml` rejects unknown keys, so upgrade the worker before a repository adds any of these.
+- A repository without them behaves as the MVP does.
+- New workflow steps change Temporal history. Finish or cancel open tasks before upgrading, or guard the new steps with `workflow.patched`.
+- The diff, comments, rules and build logs are untrusted text to every agent. The reviewer can be steered by text in the code it reviews, so **a clean review is never a reason to skip human review**.
+- GitHub permissions do not change.
+
+## 10. Build order
+
+Each slice is one PR and useful alone.
+
+| # | Slice | Done when |
+|---|---|---|
+| 1 | Review agent, report only | Findings appear on the right lines of a real PR; on 10 past diffs we have read every finding and judged it |
+| 2 | Team review rules | A planted rule violation is found and labelled `team-rules` |
+| 3 | Fix findings | A planted bug is fixed and re-reviewed; a fix that breaks checks still ends in a PR |
+| 4 | `minion address` | A comment from a collaborator is addressed; one from anyone else is ignored |
+| 5 | Test role | It cannot change source; the code agent cannot change its tests |
+| 6 | Team skills | An agent reads and follows a skill |
+| 7 | Workers Builds | The section 7.1 test is recorded; a broken build is repaired on a test Worker |
+
+Report only comes first so that noise is measured before anything acts on it. The section 7.1 test does not depend on the other slices and can run at any time.
+
+## 11. Decisions needed
+
+1. Is one separate fix round for findings right, or must it share `max_repairs`?
+2. Should the reviewer use a different model from the code agent?
+3. Is the test role wanted in stage 2 by default, or off until the pilot shows missing tests?
+4. Which repository is the Workers one, and is there a Cloudflare account with no production access for it?
