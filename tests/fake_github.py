@@ -14,6 +14,11 @@ class FakeGitHub:
         self.bare, self.title = bare, title
         self.runs: dict[str, dict] = {}
         self.pulls: list[dict] = []
+        self.reviews: list[dict] = []
+        self.comments: list[dict] = []  # inline review comments
+        self.notes: list[dict] = []  # ordinary PR comments
+        self.replies: list[tuple[str, str]] = []
+        self.writers = {"owner"}
         self.lock = threading.Lock()
         fake = self
 
@@ -39,6 +44,12 @@ class FakeGitHub:
                     data["html_url"] = f"https://example.test/pull/{len(fake.pulls) + 1}"
                     fake.pulls.append(data)
                     return self._send(data, 201)
+                if self.path.endswith("/replies") or self.path.endswith("/comments"):
+                    fake.replies.append((self.path, json.loads(body)["body"]))
+                    return self._send({}, 201)
+                if self.path.endswith("/reviews"):
+                    fake.reviews.append(json.loads(body))
+                    return self._send({}, 200)
                 self._send({}, 202)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -96,6 +107,19 @@ class FakeGitHub:
             return ({"jobs": [job]},)
         if parts[:2] == ["actions", "jobs"]:
             return (next(r for r in self.runs.values() if r["id"] == int(parts[2]))["log"],)
+        if parts[:1] == ["pulls"] and parts[-1] == "reviews":
+            return (self.reviews,)
+        if parts[:1] == ["pulls"] and parts[-1] == "comments":
+            return (self.comments,)
+        if parts[:1] == ["issues"] and parts[-1] == "comments":
+            return (self.notes,)
+        if parts[:1] == ["collaborators"]:
+            return ({"permission": "write" if parts[1] in self.writers else "read"},)
+        if parts[:1] == ["pulls"] and len(parts) == 2:
+            made = self.pulls[int(parts[1]) - 1]
+            head = {"ref": made["head"], "sha": self.git("rev-parse", made["head"])}
+            head["repo"] = {"full_name": "o/r"}
+            return ({"state": "open", "head": head, "base": {"ref": made["base"]}},)
         if parts == ["pulls"]:
             return (self.pulls,)
         return ({"message": "not found"}, 404)

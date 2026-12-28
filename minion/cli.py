@@ -7,6 +7,7 @@ import re
 import uuid
 from pathlib import Path
 
+import duckdb
 import httpx
 import typer
 from dotenv import load_dotenv
@@ -61,7 +62,12 @@ def worker() -> None:
 
 
 @app.command()
-def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
+def run(
+    issue_url: str,
+    plan: bool = False,
+    investigate: bool = False,
+    local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
+) -> None:
     """Start a task for an issue and print its ID."""
     from .models import TaskInput
     from .worker import connect
@@ -80,6 +86,7 @@ def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
         issue_url=issue_url,
         mode="investigate" if investigate else "change",
         require_approval=plan,
+        local=local,
         created_by=getpass.getuser(),
     )
 
@@ -98,6 +105,49 @@ def run(issue_url: str, plan: bool = False, investigate: bool = False) -> None:
     except WorkflowAlreadyStartedError:
         _fail("a task for this issue is already active")
     typer.echo(task_id)
+
+
+@app.command()
+def address(
+    task_id: str,
+    local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
+) -> None:
+    """Act on comments that people with write access left on a task's pull request."""
+    from .models import AddressInput
+    from .worker import connect
+    from .workflow import AddressWorkflow
+
+    config = settings.load()
+    found = _task(task_id)
+    if not found["pr_url"]:
+        _fail("this task has no pull request")
+    repo, number = parse_issue_url(found["issue_url"])
+    new_id = f"{repo.split('/')[1]}-{number}-{uuid.uuid4().hex[:6]}"
+    task = AddressInput(
+        task_id=new_id,
+        repo=repo,
+        issue=number,
+        issue_url=found["issue_url"],
+        pr_url=found["pr_url"],
+        local=local,
+        created_by=getpass.getuser(),
+    )
+
+    async def start() -> None:
+        client = await connect(config)
+        await client.start_workflow(
+            AddressWorkflow.run,
+            args=[task, config.poll_seconds, config.start_timeout_seconds],
+            id=f"minion/{repo}/{number}".lower(),
+            task_queue=config.task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        )
+
+    try:
+        asyncio.run(start())
+    except WorkflowAlreadyStartedError:
+        _fail("a task for this issue is already active")
+    typer.echo(new_id)
 
 
 @app.command("list")
@@ -157,6 +207,18 @@ def logs(task_id: str) -> None:
         detail = json.loads(e["payload"])
         extra = " ".join(f"{k}={v}" for k, v in detail.items() if v)
         typer.echo(f"{e['ts']:%Y-%m-%d %H:%M:%S} {e['type']:<18} {e['actor']} {extra}")
+
+
+@app.command()
+def findings(task_id: str) -> None:
+    """Review findings and whether they were fixed."""
+    _task(task_id)
+    sql = "SELECT * FROM findings WHERE task_id = ? ORDER BY round, seq"
+    for f in _store().query(sql, [task_id]):
+        typer.echo(
+            f"round {f['round']}  {f['severity']:<6} {f['outcome']:<5} {f['path']}:{f['line']}"
+            f"  {f['title']} ({f['source']})"
+        )
 
 
 @app.command()
@@ -238,7 +300,7 @@ def stats() -> None:
     total = store.query("SELECT sum(cost_usd) AS c FROM usage")
     cost = total[0]["c"] if total and total[0]["c"] else 0
     typer.echo(f"total cost_usd: {cost:.4f}")
-    prs = store.query("SELECT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")
+    prs = store.query("SELECT DISTINCT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")
     if not prs:
         return
     gh = GitHub(settings.load().github_api)
@@ -252,3 +314,32 @@ def stats() -> None:
     typer.echo(f"merged: {merged}/{len(prs)} draft PRs")
     if merged:
         typer.echo(f"cost per merged PR: {cost / merged:.4f} (reverts are not detected)")
+    _review_stats(store, gh, prs)
+
+
+def _review_stats(store: Store, gh, prs: list[dict]) -> None:
+    """Findings fixed by auto-fix, and reactions from people with write access."""
+    try:
+        rows = store.query("SELECT outcome, count(*) AS n FROM findings WHERE round = 1 GROUP BY 1")
+    except duckdb.CatalogException:
+        return  # written by a worker from before reviews existed
+    if not rows:
+        return
+    counts = {r["outcome"]: r["n"] for r in rows}
+    typer.echo(f"findings: {sum(counts.values())}, fixed by auto-fix: {counts.get('fixed', 0)}")
+    votes = {"+1": 0, "-1": 0}
+    try:
+        for p in prs:
+            number = int(p["pr_url"].rstrip("/").split("/")[-1])
+            for c in gh.pages(p["repo"], f"/pulls/{number}/comments"):
+                reactions = c.get("reactions") or {}
+                if "<!-- open-minion-finding:" not in c["body"]:
+                    continue
+                if not (reactions.get("+1") or reactions.get("-1")):
+                    continue
+                for r in gh.pages(p["repo"], f"/pulls/comments/{c['id']}/reactions"):
+                    if r["content"] in votes and gh.can_write(p["repo"], r["user"]["login"]):
+                        votes[r["content"]] += 1
+    except httpx.HTTPError as exc:
+        _fail(f"could not read reactions from GitHub: {exc}")
+    typer.echo(f"reactions from writers: {votes['+1']} useful, {votes['-1']} not useful")

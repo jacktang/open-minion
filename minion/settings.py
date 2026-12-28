@@ -9,6 +9,7 @@ from pathlib import Path
 class Settings:
     home: Path
     model: str
+    review_model: str
     temporal_address: str
     temporal_namespace: str
     task_queue: str
@@ -33,9 +34,11 @@ class Settings:
 
 def load() -> Settings:
     env = os.environ
+    model = env.get("MINION_MODEL", "anthropic:claude-sonnet-5-6")
     return Settings(
         home=Path(env.get("MINION_HOME", "~/.minion")).expanduser().resolve(),
-        model=env.get("MINION_MODEL", "anthropic:claude-sonnet-5-6"),
+        model=model,
+        review_model=env.get("MINION_REVIEW_MODEL") or model,
         temporal_address=env.get("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=env.get("TEMPORAL_NAMESPACE", "default"),
         task_queue=env.get("MINION_TASK_QUEUE", "minion"),

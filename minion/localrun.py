@@ -1,0 +1,155 @@
+"""The `local` provider: the required steps run in Docker on the worker.
+
+This runs agent-written code on your machine. The container gets no network, no environment
+variables, no Linux capabilities and only a copy of the commit's files.
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+from . import checkout
+from .models import Check, VerifyConfig, VerifyResult
+
+STEP_SECONDS = 900
+LOG_TAIL_CHARS = 20_000
+MAX_OUTPUT_BYTES = 20_000_000
+LABEL = "open-minion.branch"
+
+
+def command(image: str, source: str, branch: str, name: str, script: str) -> list[str]:
+    return [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        name,
+        "--label",
+        f"{LABEL}={branch}",
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--pids-limit",
+        "512",
+        "--memory",
+        "2g",
+        "--cpus",
+        "2",
+        "--user",
+        f"{os.getuid() or 65534}:{os.getgid() or 65534}",
+        "--env",
+        "HOME=/tmp",
+        "--tmpfs",
+        "/tmp:exec",
+        "--volume",
+        f"{source}:/work",
+        "--workdir",
+        "/work",
+        "--entrypoint",
+        "sh",
+        image,
+        "-c",
+        script,
+    ]
+
+
+def _docker(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["docker", *args], capture_output=True, text=True, errors="replace", timeout=timeout
+    )
+
+
+class LocalDocker:
+    def __init__(self, beat: Callable[[], None] = lambda: None):
+        self.beat = beat  # called while a step runs, so that a cancel can reach it
+
+    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+        if not config.local:
+            return "verify.local is not set in .minion/factory.yaml"
+        if missing := [s for s in config.required_steps if s not in config.local.steps]:
+            return f"verify.local.steps lacks {', '.join(missing)}"
+        if not shutil.which("docker"):
+            return "docker is not installed on the worker"
+        if _docker("info").returncode:
+            return "the Docker daemon is not running"
+        return None
+
+    def poll(
+        self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
+    ) -> VerifyResult:
+        assert config.local  # `preflight` checked it
+        self.cancel(repo, branch)  # a worker that died may have left one running
+        checks, logs = [], []
+        for step in config.required_steps:
+            script = config.local.steps[step]
+            # A fresh copy each time, so one step cannot change what the next one checks.
+            with tempfile.TemporaryDirectory(prefix="minion-verify-") as work:
+                source = Path(work) / "src"
+                checkout.export(path, sha, source)
+                _open_up(source)
+                code, output = self._step(config.local.image, source, branch, script)
+            if code == 125:  # Docker itself failed, for example a missing image
+                return VerifyResult(state="infrastructure", log_tail=output[-2000:])
+            checks.append(Check(step=step, status="PASS" if code == 0 else "FAIL"))
+            if code:
+                logs.append(f"$ {script}  (step {step}, exit {code})\n{output}")
+        state = "failed" if logs else "passed"
+        return VerifyResult(
+            state=state,
+            checks=checks,
+            run_url=f"local Docker, image {config.local.image}",
+            log_tail="\n".join(logs)[-LOG_TAIL_CHARS:],
+        )
+
+    def _step(self, image: str, source: Path, branch: str, script: str) -> tuple[int, str]:
+        name = f"minion-{uuid.uuid4().hex[:12]}"
+        args = command(image, str(source), branch, name, script)
+        with tempfile.TemporaryFile() as log:
+            process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
+            started, problem = time.monotonic(), ""
+            try:
+                while process.poll() is None:
+                    self.beat()
+                    if time.monotonic() - started > STEP_SECONDS:
+                        problem = f"timed out after {STEP_SECONDS} seconds"
+                        break
+                    if os.fstat(log.fileno()).st_size > MAX_OUTPUT_BYTES:
+                        problem = "stopped: too much output"
+                        break
+                    time.sleep(0.2)
+            finally:
+                if process.poll() is None:
+                    _docker("rm", "-f", name)
+                    process.kill()
+                    process.wait()
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - LOG_TAIL_CHARS))
+            output = log.read().decode(errors="replace")
+        if problem:
+            return 1, f"{output}\n{problem}"
+        return process.returncode, output
+
+    def cancel(self, repo: str, branch: str) -> None:
+        if not shutil.which("docker"):
+            return
+        found = _docker("ps", "-q", "--filter", f"label={LABEL}={branch}").stdout.split()
+        if found:
+            _docker("rm", "-f", *found)
+
+
+def _open_up(source: Path) -> None:
+    """The container's user may differ from the worker's, so let it write the copy."""
+    if os.getuid():
+        return
+    for item in [source, *source.rglob("*")]:
+        if not item.is_symlink():
+            item.chmod(item.stat().st_mode | (0o777 if item.is_dir() else 0o666))
+    source.parent.chmod(0o755)

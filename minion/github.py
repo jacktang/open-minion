@@ -102,5 +102,45 @@ class GitHub:
         data = {"title": title, "head": branch, "base": base, "body": body, "draft": True}
         return self._request(repo, "POST", "/pulls", json=data).json()["html_url"]
 
+    def post_review(
+        self, repo: str, number: int, sha: str, marker: str, body: str, comments: list[dict]
+    ) -> None:
+        """One review of type COMMENT. Safe to retry: `marker` identifies it."""
+        path = f"/pulls/{number}/reviews"
+        if any(marker in (r.get("body") or "") for r in self.pages(repo, path)):
+            return
+        data = {"commit_id": sha, "event": "COMMENT", "body": f"{body}\n{marker}"}
+        try:
+            self._request(repo, "POST", path, json=data | {"comments": comments})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 422 or not comments:
+                raise
+            # A line GitHub will not accept: keep the text rather than lose the review.
+            listed = [f"- `{c['path']}:{c['line']}` {c['body']}" for c in comments]
+            data["body"] = "\n\n".join([body, *listed, marker])
+            self._request(repo, "POST", path, json=data)
+
+    def can_write(self, repo: str, user: str) -> bool:
+        try:
+            found = self._request(repo, "GET", f"/collaborators/{user}/permission").json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return False
+            raise
+        return found.get("permission") in ("admin", "write")
+
+    def post(self, repo: str, path: str, data: dict) -> None:
+        self._request(repo, "POST", path, json=data)
+
+    def pages(self, repo: str, path: str) -> list[dict]:
+        found: list[dict] = []
+        for page in range(1, 11):
+            params = {"per_page": 100, "page": page}
+            batch = self._request(repo, "GET", path, params=params).json()
+            found += batch
+            if len(batch) < 100:
+                break
+        return found
+
     def pull(self, repo: str, number: int) -> dict:
         return self._request(repo, "GET", f"/pulls/{number}").json()

@@ -30,16 +30,16 @@ WORKFLOW = "name: minion-verify\non: push\n"
 CONFIG = "version: 1\nverify:\n  required_steps: [format, lint, unit]\n"
 
 
-def make_repo(tmp_path, monkeypatch, title="Add is wrong") -> FakeGitHub:
+def make_repo(tmp_path, monkeypatch, title="Add is wrong", config=CONFIG, extra=None) -> FakeGitHub:
     bare = tmp_path / "o" / "r.git"
     seed = tmp_path / "seed"
     seed.mkdir()
     files = {
         "calc.py": "def add(a, b):\n    return a - b\n",
         "test_smoke.py": "def test_smoke():\n    pass\n",
-        ".minion/config.yaml": CONFIG,
+        ".minion/factory.yaml": config,
         ".github/workflows/minion-verify.yml": WORKFLOW,
-    }
+    } | (extra or {})
     for name, text in files.items():
         (seed / name).parent.mkdir(parents=True, exist_ok=True)
         (seed / name).write_text(text)
@@ -192,7 +192,7 @@ def test_forbidden_change_is_blocked_before_push(tmp_path, monkeypatch):
 
     async def body(handle, task):
         outcome = await handle.result()
-        assert outcome.state == "BLOCKED", outcome.reason
+        assert outcome.state == "BLOCKED" and "no changes" in outcome.reason, outcome.reason
         assert len(fake.runs) == 1 and not fake.pulls  # only the baseline ran
 
     scenario(body)

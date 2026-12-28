@@ -59,7 +59,7 @@ Measure before adding features.
 
 **Exit:** at least 50% of draft PRs merged and not reverted within 14 days; cost per merged PR is known; no critical security finding.
 
-### Stage 2: Review loop and Cloudflare Workers Builds
+### Stage 2: Review loop and CI/CD providers
 
 **Review loop**
 
@@ -74,14 +74,13 @@ Measure before adding features.
 - Add missing tests for a diff and try inputs that break it. It changes tests only.
 - GitHub Actions still decides pass or fail.
 
-**Cloudflare Workers Builds**, for repositories that deploy to Workers ([docs](https://developers.cloudflare.com/workers/ci-cd/builds/)):
+**CI/CD providers** ([design](STAGE2_DESIGN.md#7-cicd-providers))
 
-- GitHub Actions stays the verifier. Workers Builds is an added required check on the same commit.
-- Read its check run on the commit, and put the preview URL in the PR.
-- On failure, fetch the build log through the [Builds API](https://developers.cloudflare.com/api/resources/workers_builds) and pass the end of it to Auto-fix, within the same repair limit.
-- **Settle first:** preview builds run on every non-production branch, so also on `minion/**`, before any review. The build has its variables and secrets, and an API token that can deploy. The [branch settings](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/) describe only an on/off switch, not a branch filter. Until a test shows agent-written code cannot read or misuse these, use a separate test account with no production access, or keep preview builds off and build from our own Actions workflow.
+- A repository chooses one provider to verify Minion's commits: GitHub Actions (default) or [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/). More providers can be added later behind the same interface.
+- Deployment stays with the provider after a person merges. Minion does not deploy.
+- **Settle first:** preview builds run agent-written code before review. Test what that build can reach before using an account with production access.
 
-**Exit:** at least half of agent findings are acted on; fewer merged PRs need human commits than in stage 1; few findings are marked not useful (under 20%); on a Workers repository, a failed build is repaired or reported with its log, and no build secret is reachable from a `minion/**` branch.
+**Exit:** at least half of agent findings are acted on; fewer merged PRs need human commits than in stage 1; few findings are marked not useful (under 20%); on a repository verified by Workers Builds, a failed build is repaired or reported with its log, and no build secret is reachable from a `minion/**` branch.
 
 ### Stage 3: Web product
 

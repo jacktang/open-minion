@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS checks (
 CREATE TABLE IF NOT EXISTS usage (
     task_id VARCHAR, run VARCHAR, model VARCHAR, input_tokens BIGINT, output_tokens BIGINT,
     cost_usd DOUBLE, PRIMARY KEY (task_id, run));
+CREATE TABLE IF NOT EXISTS findings (
+    task_id VARCHAR, round INTEGER, seq INTEGER, source VARCHAR, severity VARCHAR,
+    path VARCHAR, line INTEGER, title VARCHAR, outcome VARCHAR, PRIMARY KEY (task_id, round, seq));
 """
 
 _write_lock = threading.Lock()
@@ -90,6 +93,12 @@ class Store:
         self.write(
             "INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?, ?)",
             [task_id, attempt, step, status, sha, run_url, log_path],
+        )
+
+    def finding(self, task_id, round, seq, f) -> None:
+        self.write(
+            "INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [task_id, round, seq, f.source, f.severity, f.path, f.line, f.title, f.outcome],
         )
 
     def usage(self, task_id, run, model, input_tokens, output_tokens, cost_usd) -> None:

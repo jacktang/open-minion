@@ -89,7 +89,7 @@ Terminal states are `COMPLETED`, `REJECTED`, `EXPIRED`, `BLOCKED`, `FAILED` and 
 
 One Temporal workflow per task. The workflow ID is `minion/{owner}/{repo}/{issue}`, with conflict policy `FAIL`, so one issue cannot have two active tasks. The task ID adds a short run suffix.
 
-1. **Prepare.** Read the issue, pin the base commit SHA, clone it into a task directory with git hooks disabled, and load `.minion/config.yaml` from that commit.
+1. **Prepare.** Read the issue, pin the base commit SHA, clone it into a task directory with git hooks disabled, and load `.minion/factory.yaml` from that commit.
 2. **Baseline.** Push `minion/{task-id}` at the base SHA and wait for the verify workflow. Stop as `BLOCKED` if it fails or does not start.
 3. **Plan.** A separate planner agent returns a typed `Plan` (summary, files, risks, tests). It has read and search tools only.
 4. **Approval** (with `--plan`). Wait. Nothing is running meanwhile.
@@ -163,14 +163,15 @@ The split follows Uber's factory building blocks ([architecture reference](uber_
 
 | Item | Where | Used by | In the MVP |
 |---|---|---|---|
-| Validation config | `.minion/config.yaml`, `.github/workflows/minion-verify.yml` | Workflow | Yes |
-| Task limits (cost, time, repairs) | `.minion/config.yaml` | Workflow | Yes. No project-wide budget |
+| Validation config | `.minion/factory.yaml`, `.github/workflows/minion-verify.yml` | Workflow | Yes |
+| Task limits (cost, time, repairs) | `.minion/factory.yaml` | Workflow | Yes. No project-wide budget |
 | Instructions | `AGENTS.md` | All agents | Yes |
-| Review rules | `.minion/review/*.md` | Review agent | Later |
-| Team skills | `.minion/skills/` | Code and review agents | Later. No agent loads skills yet |
+| Models and agent settings | `.minion/factory.yaml` | Workflow | Stage 2 |
+| Review rules | `.minion/review/*.md` | Review agent | Stage 2 |
+| Team skills | `.minion/skills/` | The agents whose `skills` name them | Stage 2 |
 
 ```yaml
-# .minion/config.yaml
+# .minion/factory.yaml
 version: 1
 verify:
   workflow: minion-verify.yml
@@ -186,7 +187,7 @@ Rules for factory config:
 - It is read from the pinned base commit, so a task cannot change the rules it runs under. Later items follow the same rule.
 - A patch that touches `.minion/` or `.github/` is rejected. A person changes these through a normal pull request.
 - `AGENTS.md` is not protected, because it is ordinary documentation. It goes into the prompt as untrusted text, is cut off past a size limit, and an edit to it is flagged in the PR.
-- Unknown keys in `.minion/config.yaml` are an error. A new key therefore needs a new worker before any repository uses it.
+- Unknown keys in `.minion/factory.yaml` are an error. A new key therefore needs a new worker before any repository uses it.
 
 The agent cannot run a package manager, so tasks that add or upgrade dependencies stay outside the MVP.
 
@@ -200,7 +201,7 @@ The agent cannot run a package manager, so tasks that add or upgrade dependencie
 
 All three:
 
-- use one model, `MINION_MODEL`, set on the worker. A repository cannot choose it;
+- use one model, `MINION_MODEL`, set on the worker (stage 2 lets a repository choose per agent, see [Stage 2 design §9](STAGE2_DESIGN.md));
 - have no shell, and cannot write `.git`, `.github`, `.minion`, `.env` or key files;
 - share the task's cost and time limits, with at most 50 model requests per run;
 - have fixed instructions in `minion/agents.py`;
@@ -225,6 +226,8 @@ Open Minion is one factory agent with several roles. The roles share the workflo
 - On-call needs read access to production signals, which no other role gets. It needs its own credentials and security review.
 
 ### 8.4 Review agent (later, proposed)
+
+Built in stage 2; [Stage 2 design](STAGE2_DESIGN.md) is current where the two differ.
 
 Not part of the MVP. It would run after checks pass and before the PR is marked ready:
 
@@ -324,7 +327,7 @@ minion/
   checkout.py     # clone, path checks, commit
   verify.py       # wait for the workflow run, read logs
   github.py       # issue, push, cancel, draft PR
-  config.py       # .minion/config.yaml
+  config.py       # .minion/factory.yaml
   store.py        # DuckDB
 tests/
 ```
