@@ -56,7 +56,7 @@ def parse_issue_url(url: str) -> tuple[str, int]:
 @app.command()
 def worker() -> None:
     """Run the worker."""
-    from .worker import main
+    from .durable.worker import main
 
     asyncio.run(main())
 
@@ -69,9 +69,9 @@ def run(
     local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
 ) -> None:
     """Start a task for an issue and print its ID."""
-    from .models import TaskInput
-    from .worker import connect
-    from .workflow import TaskWorkflow
+    from .durable.worker import connect
+    from .durable.workflows import TaskWorkflow
+    from .schema import TaskInput
 
     config = settings.load()
     try:
@@ -113,9 +113,9 @@ def address(
     local: bool = typer.Option(False, help="Run the checks in Docker here, not in CI"),
 ) -> None:
     """Act on comments that people with write access left on a task's pull request."""
-    from .models import AddressInput
-    from .worker import connect
-    from .workflow import AddressWorkflow
+    from .durable.worker import connect
+    from .durable.workflows import AddressWorkflow
+    from .schema import AddressInput
 
     config = settings.load()
     found = _task(task_id)
@@ -160,7 +160,7 @@ def list_tasks(limit: int = 20) -> None:
 
 def _warn_if_closed(task: dict) -> None:
     """A terminated or timed-out workflow cannot record its own end."""
-    from .worker import connect
+    from .durable.worker import connect
 
     async def describe() -> str | None:
         client = await connect(settings.load())
@@ -234,7 +234,7 @@ def plan(task_id: str) -> None:
 
 
 def _decide(task_id: str, approved: bool, reason: str) -> None:
-    from .worker import connect
+    from .durable.worker import connect
 
     task = _task(task_id)
 
@@ -267,7 +267,7 @@ def reject(task_id: str, reason: str = typer.Option(..., help="Why")) -> None:
 @app.command()
 def cancel(task_id: str) -> None:
     """Stop a task and cancel its workflow runs."""
-    from .worker import connect
+    from .durable.worker import connect
 
     task = _task(task_id)
     if task["state"] in TERMINAL:
@@ -291,7 +291,7 @@ def cancel(task_id: str) -> None:
 @app.command()
 def stats() -> None:
     """Outcomes, merge rate and cost. Merge state is read from GitHub."""
-    from .github import GitHub
+    from .scm.github import GitHub
 
     store = _store()
     rows = store.query("SELECT state, count(*) AS n FROM tasks GROUP BY state ORDER BY n DESC")

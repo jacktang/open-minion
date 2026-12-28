@@ -2,7 +2,7 @@
 
 import re
 
-from .models import Change, Commit, Plan, ReviewFinding, TaskInput, VerifyResult
+from ..schema import Change, Commit, Plan, ReviewFinding, TaskInput, VerifyResult
 
 _CLOSING = re.compile(
     r"(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:?\s+)(?=\S*(?:#\d|/issues/\d|\bGH-\d))"

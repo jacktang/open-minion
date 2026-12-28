@@ -3,29 +3,10 @@
 import base64
 import os
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-from .models import Commit
-from .review import is_test
-
-FORBIDDEN = (".github", ".minion")
-FLAGGED_NAMES = {
-    "conftest.py",
-    "pyproject.toml",
-    "Makefile",
-    "setup.py",
-    "setup.cfg",
-    "tox.ini",
-    "pytest.ini",
-    "ruff.toml",
-    ".ruff.toml",
-    ".gitignore",
-    ".gitattributes",
-    "uv.lock",
-    "poetry.lock",
-    "AGENTS.md",
-    "CLAUDE.md",
-}
+from ..schema import Commit
+from .paths import flagged, forbidden, is_test
 
 
 class CheckoutError(RuntimeError):
@@ -80,20 +61,6 @@ def read_at(checkout: Path, sha: str, path: str) -> str | None:
     if not entry or entry[0] not in ("100644", "100755"):
         return None
     return git(checkout, "cat-file", "blob", entry[2])
-
-
-def forbidden(path: str) -> bool:
-    return PurePosixPath(path).parts[0].lower() in FORBIDDEN
-
-
-def flagged(path: str) -> bool:
-    p = PurePosixPath(path)
-    return (
-        p.name in FLAGGED_NAMES
-        or p.name.startswith(("test_", "requirements"))
-        or p.stem.endswith("_test")
-        or any(part in ("tests", "test") for part in p.parts[:-1])
-    )
 
 
 def list_at(checkout: Path, sha: str, directory: str) -> list[str]:

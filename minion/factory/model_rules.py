@@ -7,7 +7,7 @@ that, a merged change could send a key or the GitHub token to any server.
 import os
 from urllib.parse import urlsplit
 
-from .models import ModelDef
+from ..schema import ModelDef
 
 PREFIX = "minion-model:"
 OFFICIAL = {

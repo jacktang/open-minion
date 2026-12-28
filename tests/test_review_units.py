@@ -2,8 +2,11 @@ import subprocess
 
 import pytest
 
-from minion import checkout, pr, review
-from minion.models import DEFAULT_TEST_PATHS, Finding
+from minion.durable import findings
+from minion.factory import team
+from minion.schema import DEFAULT_TEST_PATHS, Finding
+from minion.scm import checkout, diff, paths
+from minion.scm import pr_text as pr
 
 DIFF = """diff --git a/a.py b/a.py
 index 1..2 100644
@@ -25,7 +28,7 @@ deleted file mode 100644
 
 
 def test_changed_lines_use_new_numbers():
-    assert review.changed_lines(DIFF) == {"a.py": {2, 3}}
+    assert diff.changed_lines(DIFF) == {"a.py": {2, 3}}
 
 
 def test_select_drops_unchanged_and_keeps_most_severe_per_line():
@@ -34,15 +37,15 @@ def test_select_drops_unchanged_and_keeps_most_severe_per_line():
 
     found = [("general", finding(1, "high")), ("general", finding(2, "low"))]
     found.append(("team-rules", finding(2, "medium")))
-    [only] = review.select(found, {"a.py": {2}}, "abc")
+    [only] = findings.select(found, {"a.py": {2}}, "abc")
     assert (only.severity, only.source, only.sha) == ("medium", "team-rules", "abc")
 
 
 def test_test_paths():
     yes = ["tests/a.py", "x/tests/a.py", "test_a.py", "pkg/test_a.py", "a_test.go", "a.test.ts"]
     no = ["a.py", "contest.py", "src/latest/a.py", "conftest.py", "attests/a.py"]
-    assert all(review.is_test(p, DEFAULT_TEST_PATHS) for p in yes)
-    assert not any(review.is_test(p, DEFAULT_TEST_PATHS) for p in no)
+    assert all(paths.is_test(p, DEFAULT_TEST_PATHS) for p in yes)
+    assert not any(paths.is_test(p, DEFAULT_TEST_PATHS) for p in no)
 
 
 def test_agent_text_cannot_carry_a_marker():
@@ -79,8 +82,8 @@ def test_commit_refuses_protected_paths(tmp_path, path):
 
 
 def test_skill_summary():
-    assert review.skill_summary("# Add a sensor\n\nSteps") == "Add a sensor"
+    assert team.skill_summary("# Add a sensor\n\nSteps") == "Add a sensor"
     front = "---\nname: x\ndescription: 'When adding a sensor'\n---\n# Title"
-    assert review.skill_summary(front) == "When adding a sensor"
-    assert review.skill_summary("---\nname: x\n---\n\n# Title") == "Title"
-    assert review.skill_summary("") == ""
+    assert team.skill_summary(front) == "When adding a sensor"
+    assert team.skill_summary("---\nname: x\n---\n\n# Title") == "Title"
+    assert team.skill_summary("") == ""

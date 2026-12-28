@@ -10,11 +10,13 @@ import yaml
 from pydantic_ai_harness.temporal import PydanticAIPlugin
 from temporalio.worker import Replayer
 
-from minion import config, modelspec, settings
-from minion.agents import build_model
-from minion.codec import DATA_CONVERTER
-from minion.models import ModelDef
-from minion.workflow import TaskWorkflow
+from minion import settings
+from minion.agents.llm import build_model
+from minion.durable.codec import DATA_CONVERTER
+from minion.durable.workflows import TaskWorkflow
+from minion.factory import config
+from minion.factory import model_rules as modelspec
+from minion.schema import ModelDef
 
 from .test_lifecycle import CONFIG, make_repo, pytestmark, scenario, store  # noqa: F401
 

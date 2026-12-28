@@ -3,9 +3,9 @@
 import asyncio
 import uuid
 
-from minion import checkout
-from minion.models import AddressInput
-from minion.workflow import AddressWorkflow
+from minion.durable.workflows import AddressWorkflow
+from minion.schema import AddressInput
+from minion.scm import checkout
 
 from .test_lifecycle import branches, make_repo, pytestmark, scenario  # noqa: F401
 
