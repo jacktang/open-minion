@@ -1,4 +1,5 @@
 import os
+from importlib import metadata
 
 import pytest
 from pydantic_ai import Agent
@@ -6,10 +7,11 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.file_system import FileSystem
+from typer.testing import CliRunner
 
 from minion import checkout, config, pr, verify
 from minion.agents import PROTECTED, WRITE_TOOLS, TaskCheckout
-from minion.cli import load_env, parse_issue_url
+from minion.cli import app, load_env, parse_issue_url
 
 
 @pytest.fixture
@@ -138,6 +140,12 @@ def test_timed_out_step_is_repairable_but_a_cancelled_run_is_not():
     assert verify.poll(GH("cancelled"), "o/r", "w.yml", ["unit"], "s", "b").state == "failed"
     state = verify.poll(GH("skipped"), "o/r", "w.yml", ["unit"], "s", "b").state
     assert state == "infrastructure"
+
+
+def test_version_flag_prints_installed_package_version():
+    result = CliRunner().invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert result.output == f"minion {metadata.version('open-minion')}\n"
 
 
 def test_env_file_fills_gaps_but_does_not_override(tmp_path, monkeypatch):
