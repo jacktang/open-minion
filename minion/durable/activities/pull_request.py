@@ -12,7 +12,7 @@ from ...factory import config, team
 from ...schema import AddressInput, Comment, Followup, Prepared, ReviewFinding, TaskInput
 from ...scm import checkout, pr_text
 from ...scm.github import GitHub
-from .common import blocking, github, provider_name, repo_url, task_dir
+from .common import blocking, github, provider_name, repo_url, task_dir, team_fetcher
 from .repo import DIFF_CHARS
 
 COMMENT_CHARS = 4_000
@@ -99,7 +99,7 @@ def prepare_followup(task: AddressInput) -> Followup:
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
-    rules = team.team_files(path, base_sha, repo_config)
+    rules, record = team.load(path, base_sha, repo_config, team_fetcher(gh))
     issue = gh.issue(task.repo, task.issue)
     prepared = Prepared(
         title=issue["title"],
@@ -111,6 +111,7 @@ def prepare_followup(task: AddressInput) -> Followup:
         checkout=str(path),
         config=repo_config,
         rules=rules,
+        skills=record,
     )
     diff = checkout.diff(path, f"{base_sha}...{head_sha}")[:DIFF_CHARS]
     return Followup(prepared=prepared, diff=diff, comments=_comments(gh, task.repo, number))

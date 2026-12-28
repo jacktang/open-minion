@@ -10,7 +10,7 @@ from ... import ci
 from ...factory import config, team
 from ...schema import Commit, Diff, Prepared, TaskInput
 from ...scm import checkout
-from .common import blocking, github, provider_name, repo_url, task_dir
+from .common import blocking, github, provider_name, repo_url, task_dir, team_fetcher
 
 DIFF_CHARS = 60_000
 
@@ -33,9 +33,10 @@ def prepare(task: TaskInput) -> Prepared:
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
-    rules = team.team_files(path, base_sha, repo_config)
+    rules, record = team.load(path, base_sha, repo_config, team_fetcher(gh))
     return Prepared(
         rules=rules,
+        skills=record,
         title=issue["title"],
         body=issue.get("body") or "",
         guidance=team.guidance(path, base_sha, repo_config),

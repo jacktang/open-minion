@@ -1,6 +1,6 @@
 # Factory config design
 
-Status: proposed. `defaults`, `team`, `without`, skill prefixes and Minion's own skills are **not built**. The rest works today.
+Status: built, except `verify.provider: cloudflare-builds`. Not yet tried with a real model or a real team repository on GitHub.
 
 ## 1. One config file
 
@@ -59,8 +59,8 @@ Only `version` and `verify` are required.
 | Key | Default | Meaning |
 |---|---|---|
 | `version` | | `1` |
-| `defaults` | `true` | Give each agent Minion's skills for its role (new) |
-| `team` | `.minion/team` | Team folder, or a GitHub repo (new) |
+| `defaults` | `true` | Give each agent Minion's skills for its role |
+| `team` | `.minion/team` | Team folder, or a GitHub repo |
 | `skills_dir` | `.minion/skills` | Project skills, under `.minion/` |
 | `instructions` | `AGENTS.md` | Repository guidance every agent reads |
 | `models.NAME.api` | | `openai` (also DeepSeek and compatible servers) or `anthropic` |
@@ -69,8 +69,8 @@ Only `version` and `verify` are required.
 | `models.NAME.key_env` | none | Variable in the worker's `.env`, ending in `_API_KEY` |
 | `models.NAME.price` | known price | `{input, output}` in USD per million tokens |
 | `agents.ROLE.model` | `agents.default.model`, else the worker's `MINION_MODEL` | A name in `models` |
-| `agents.ROLE.skills` | `[]` | Added to `agents.default.skills` (`default.skills` is new) |
-| `agents.ROLE.without` | `[]` | Skills to drop (new) |
+| `agents.ROLE.skills` | `[]` | Added to `agents.default.skills` |
+| `agents.ROLE.without` | `[]` | Skills to drop |
 | `agents.test.enabled`, `.paths` | `false`, common test paths | The test agent and the only files it may change |
 | `agents.review.enabled`, `.fix` | `false`, `[high, medium]` | The review agent and which findings get fixed |
 | `agents.review.rules_dir` | `.minion/review` | Project review rules |
@@ -98,7 +98,7 @@ Skills use the [Agent Skills](https://agentskills.io/specification) layout. Noth
 
 Its role's Minion skills (when `defaults` is `true`), plus `agents.default.skills`, plus its own `skills`, minus its `without`. With `defaults: false`, a single Minion skill can still be named.
 
-| Agent | Minion skill (to be written) | Covers |
+| Agent | Minion skill | Covers |
 |---|---|---|
 | plan | `minion:plan-a-change` | Files, risks and tests a plan must name |
 | investigate | `minion:investigate` | Evidence for each finding |
@@ -126,7 +126,7 @@ team: {repo: jacktang/team-factory, ref: v1.2.0, path: .}      # or a GitHub rep
 ## 6. Safety
 
 - **Team repos need the worker's permission.** The worker's GitHub token may read other private repositories, whose contents would reach prompts. The worker fetches only repos listed in `MINION_TEAM_REPOS`.
-- **Agents cannot edit skills or rules.** Before a task's first agent run, the worker copies team and Minion skills into a folder under `.minion/` in the checkout, which agents cannot write. The folder is never committed.
+- **Agents cannot edit skills or rules.** Before a task's first agent run, the worker copies the skills into `.minion/.skills/` in the checkout, which agents cannot write. The folder is never committed, and a repository may not have one of its own.
 - **Files from a team repo** are copied without following symlinks, within size limits.
 - **Models:** the project chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts and those in `MINION_MODEL_HOSTS`.
 - **No scripts:** agents have no shell, so a skill's scripts are never run.
@@ -138,10 +138,3 @@ team: {repo: jacktang/team-factory, ref: v1.2.0, path: .}      # or a GitHub rep
 - Upgrading the worker can change Minion's skills.
 - `.minion/config.yaml` is still read when there is no `factory.yaml`.
 - Finish or cancel open tasks before upgrading a worker.
-
-## 8. Build order
-
-1. Skill names with prefixes, `agents.default.skills` and `without`.
-2. Minion's five skills and `defaults`.
-3. The local team folder, with team review rules.
-4. GitHub team repos and `MINION_TEAM_REPOS`.

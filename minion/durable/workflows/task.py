@@ -70,7 +70,12 @@ class TaskWorkflow(ReviewSteps):
         prepared: Prepared = await self._git(act.prepare, task, seconds=900)
         self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
         await self._enter("BASELINE", base_sha=prepared.base_sha)
-        await self._audit("CONFIG", base_sha=prepared.base_sha, config=prepared.config.model_dump())
+        await self._audit(
+            "CONFIG",
+            base_sha=prepared.base_sha,
+            config=prepared.config.model_dump(),
+            skills=prepared.skills,
+        )
         await self._git(act.push_base, task, prepared)
         await self._audit("PUSHED", sha=prepared.base_sha, branch=prepared.branch)
         baseline = await self._checks(task, prepared, prepared.base_sha, 0)
