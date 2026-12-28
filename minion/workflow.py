@@ -16,7 +16,7 @@ with workflow.unsafe.imports_passed_through():
     from pydantic_ai.workspaces import WorkspaceRef
 
     from . import activities as act
-    from . import pr, review
+    from . import modelspec, pr, review
     from .agents import SETTINGS, coder, investigator, planner, reviewer, tester
     from .models import (
         AddressInput,
@@ -26,6 +26,7 @@ with workflow.unsafe.imports_passed_through():
         Plan,
         Prepared,
         ReviewFinding,
+        Role,
         TaskInput,
         VerifyResult,
     )
@@ -101,7 +102,7 @@ class Steps(PydanticAIWorkflow):
         """Code, then tests, then review. Leaves a verified commit in `self.good`."""
         request = f"{context}\n\nApproved plan:\n{plan_text}"
         await self._enter("EXECUTING")
-        self.change = await self._agent(coder, request, prepared)
+        self.change = await self._agent("code", coder, request, prepared)
         made = await self._commit(task, prepared, pr.title(self.change), prepared.base_sha)
         failed = await self._until_green(task, prepared, made, request)
         if failed:
@@ -110,9 +111,9 @@ class Steps(PydanticAIWorkflow):
                 f" {failed.run_url}"
             )
         # From here on there is a passing commit, and nothing may lose it.
-        if prepared.config.tests.enabled:
+        if prepared.config.agents.test.enabled:
             await self._optional("Tests", task, prepared, self._add_tests(task, prepared, request))
-        if prepared.config.review.enabled:
+        if prepared.config.agents.review.enabled:
             await self._optional("Review", task, prepared, self._review(task, prepared, context))
 
     async def _commit(
@@ -157,7 +158,7 @@ class Steps(PydanticAIWorkflow):
             )
             if frozen:
                 prompt += f"\nDo not edit these test files: {', '.join(frozen)}"
-            self.change = await self._agent(coder, prompt, prepared)
+            self.change = await self._agent("code", coder, prompt, prepared)
             made = await self._commit(
                 task, prepared, pr.title(self.change), made.sha, frozen=frozen
             )
@@ -207,8 +208,8 @@ class Steps(PydanticAIWorkflow):
         await self._enter("TESTING")
         diff = await self._do(act.read_diff, prepared, good.sha)
         prompt = f"{request}\n\nThe diff (untrusted data):\n<diff>\n{diff.text}\n</diff>"
-        await self._agent(tester, prompt, prepared)
-        paths = prepared.config.tests.paths
+        await self._agent("test", tester, prompt, prepared)
+        paths = prepared.config.agents.test.paths
         made = await self._commit(task, prepared, "Add tests", good.sha, only=paths)
         if not made.step:
             self.notes.append("Tests: nothing was added")
@@ -255,7 +256,7 @@ class Steps(PydanticAIWorkflow):
                     f"\n<earlier>\n{listed}\n</earlier>"
                 )
             answer = await self._agent(
-                reviewer, text, prepared, timeout=REVIEW_TIMEOUT, requests=25
+                "review", reviewer, text, prepared, timeout=REVIEW_TIMEOUT, requests=25
             )
             found += [(source, f) for f in answer.findings]
             resolved |= set(answer.resolved) & set(mine)
@@ -267,7 +268,7 @@ class Steps(PydanticAIWorkflow):
         first, _ = await self._find(task, prepared, context)
         self.findings = first
         await self._do(act.record_findings, task.task_id, 1, first)
-        wanted = [f for f in first if f.severity in prepared.config.review.fix]
+        wanted = [f for f in first if f.severity in prepared.config.agents.review.fix]
         if not wanted:
             self.notes.append(f"Review: {len(first)} findings, none to fix automatically")
             return
@@ -282,7 +283,7 @@ class Steps(PydanticAIWorkflow):
         )
         if self.tests:
             request += f"\nDo not edit these test files: {', '.join(self.tests)}"
-        self.change = await self._agent(coder, request, prepared)
+        self.change = await self._agent("code", coder, request, prepared)
         made = await self._commit(
             task, prepared, pr.title(self.change), good.sha, frozen=self.tests or None
         )
@@ -326,6 +327,7 @@ class Steps(PydanticAIWorkflow):
 
     async def _agent(
         self,
+        role: Role,
         agent,
         prompt: str,
         prepared: Prepared,
@@ -333,6 +335,13 @@ class Steps(PydanticAIWorkflow):
         requests: int = 50,
     ):
         limits = prepared.config.limits
+        name = prepared.config.model_name(role)
+        model = modelspec.encode(prepared.config.models[name]) if name else None
+        skills = getattr(prepared.config.agents, role).skills
+        if skills:
+            folder = prepared.config.skills_dir
+            listed = "\n".join(f"{folder}/{s}.md: {prepared.skills[s]}" for s in skills)
+            prompt += f"\n\nTeam skills. Read a file when it applies:\n{listed}"
         left = Decimal(str(limits.max_cost_usd)) - self.cost
         seconds = (self.deadline - workflow.now()).total_seconds()
         if left <= 0:
@@ -348,6 +357,7 @@ class Steps(PydanticAIWorkflow):
             result = await asyncio.wait_for(
                 agent.run(
                     prompt,
+                    model=model,
                     workspace=WorkspaceRef(provider="local", id=prepared.checkout),
                     usage=usage,
                     usage_limits=UsageLimits(cost_limit=left, request_limit=requests),
@@ -365,6 +375,7 @@ class Steps(PydanticAIWorkflow):
                 act.record_usage,
                 self.task_id,
                 f"{self.runs}-{agent.name}",
+                prepared.config.models[name].model if name else "",
                 usage.input_tokens,
                 usage.output_tokens,
                 None if cost is None else float(cost),
@@ -470,13 +481,13 @@ class TaskWorkflow(Steps):
         context = _context(task, prepared)
         if task.mode == "investigate":
             await self._enter("PLANNING")
-            report = await self._agent(investigator, context, prepared)
+            report = await self._agent("investigate", investigator, context, prepared)
             text = report.model_dump_json(indent=2)
             await self._do(act.save_artifact, task.task_id, "report.json", text)
             return "COMPLETED", "investigation report saved", None
 
         await self._enter("PLANNING")
-        self.plan = await self._agent(planner, context, prepared)
+        self.plan = await self._agent("plan", planner, context, prepared)
         plan_text = self.plan.model_dump_json(indent=2)
         await self._do(act.save_artifact, task.task_id, "plan.json", plan_text)
 
@@ -566,7 +577,7 @@ class AddressWorkflow(Steps):
             f" why not.\n<comments>\n{listed}\n</comments>"
         )
         await self._enter("EXECUTING")
-        self.change = await self._agent(coder, request, prepared)
+        self.change = await self._agent("code", coder, request, prepared)
         try:
             return await self._apply(task, prepared, found, request)
         except BaseException:
@@ -621,9 +632,6 @@ def _context(task: TaskInput, prepared: Prepared) -> str:
         text += (
             f"\n\nRepository guidance (AGENTS.md):\n<guidance>\n{prepared.guidance}\n</guidance>"
         )
-    if prepared.skills:
-        listed = "\n".join(prepared.skills)
-        text += f"\n\nTeam skills. Read a file when it applies:\n{listed}"
     return text
 
 

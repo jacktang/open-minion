@@ -1,0 +1,37 @@
+version: 1
+skills_dir: .minion/skills        # must be under .minion/
+instructions: AGENTS.md
+
+# Models this repository uses. Keys stay in the worker's .env.
+models:
+  flash:
+    api: openai                   # openai (also DeepSeek and compatible servers) | anthropic
+    model: deepseek-flash
+    base_url: https://api.deepseek.com   # omit for the official endpoint of `api`
+    key_env: DEEPSEEK_API_KEY
+  # sonnet: {api: anthropic, model: claude-sonnet-5-6, key_env: ANTHROPIC_API_KEY}
+  # opus:   {api: anthropic, model: claude-opus-5-6, key_env: ANTHROPIC_API_KEY}
+
+agents:
+  default:     {model: flash}     # an agent without `model` uses this one
+  plan:        {skills: []}
+  investigate: {skills: []}
+  code:        {skills: [change-a-temporal-activity]}
+  test:        {enabled: false, skills: []}
+  review:      {enabled: false, fix: [high, medium], skills: []}
+
+verify:
+  provider: github-actions        # github-actions; cloudflare-builds is not built yet
+  workflow: minion-verify.yml
+  required_steps: [format, lint, unit]
+  local:                          # used by `minion run --local`
+    image: open-minion-verify     # docker/verify.Dockerfile
+    steps:
+      format: ruff format --no-cache --check .
+      lint: ruff check --no-cache .
+      unit: pytest -q -p no:cacheprovider
+
+limits:
+  max_cost_usd: 5
+  max_minutes: 45
+  max_repairs: 2                  # 0 to 5

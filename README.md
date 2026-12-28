@@ -87,7 +87,7 @@ Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git and the [Temporal CLI]
 
 **Prepare the pilot repository** (commit to its default branch):
 
-1. Add `.minion/config.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
+1. Add `.minion/factory.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
 2. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
 
 **Settings.** Copy the example file and fill in a model key and GitHub access:
@@ -111,7 +111,7 @@ uv run minion run https://github.com/OWNER/REPO/issues/123 --plan
 
 | Setting | Default |
 |---|---|
-| `MINION_MODEL` | `anthropic:claude-sonnet-5-6` |
+| `MINION_MODEL` | `anthropic:claude-sonnet-5-6`, for agents with no model in `factory.yaml` |
 | `MINION_HOME` | `~/.minion` |
 | `TEMPORAL_ADDRESS` | `localhost:7233` |
 
@@ -129,19 +129,61 @@ Results and licence notes are in [the simulator plan](docs/FIRMWARE_SIM_PLAN.md)
 
 ---
 
-## Review, tests and local checks
+## Factory config
 
-Turn these on in a repository's `.minion/config.yaml`. Upgrade the worker first, because unknown keys are rejected. Finish or cancel open tasks before upgrading.
+`.minion/factory.yaml` in the repository Minion works on sets its models, agents, checks and limits. It is read from the base commit, so merge a change to the default branch first. Unknown keys are rejected: upgrade the worker first, and finish or cancel open tasks before upgrading. A `.minion/config.yaml` is still read when there is no `factory.yaml`.
 
 ```yaml
-review:
-  enabled: true          # review agent; fixes high and medium findings once
-  fix: [high, medium]    # [] to report only
-tests:
-  enabled: false         # test role; may only write test files
+version: 1
+skills_dir: .minion/skills        # must be under .minion/
+instructions: AGENTS.md
+
+models:                           # keys stay in the worker's .env
+  flash:
+    api: openai                   # openai (also DeepSeek and compatible servers) | anthropic
+    model: deepseek-flash
+    base_url: https://api.deepseek.com   # omit for the official endpoint of `api`
+    key_env: DEEPSEEK_API_KEY     # must end in _API_KEY; omit if the server needs no key
+  opus:
+    api: anthropic
+    model: claude-opus-5-6
+    key_env: ANTHROPIC_API_KEY
+    # price: {input: 5, output: 25}  # USD per million tokens; replaces any known price
+
+agents:
+  default:     {model: flash}     # used by an agent without `model`
+  plan:        {skills: []}
+  investigate: {skills: []}
+  code:        {skills: [add-a-sensor]}
+  test:        {enabled: false, skills: []}           # may only write test files (`paths`)
+  review:      {enabled: true, model: opus, fix: [high, medium], skills: []}   # fix: [] reports only
+
+verify:
+  provider: github-actions        # github-actions; cloudflare-builds is not built yet
+  workflow: minion-verify.yml
+  required_steps: [format, lint, unit]
+  local: {image: my-verify, steps: {format: "...", lint: "...", unit: "..."}}   # for --local
+
+limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}   # max_repairs: 0 to 5
 ```
 
-Team review rules go in `.minion/review/*.md` and skills in `.minion/skills/*.md`.
+`plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`; `review` takes `enabled`, `fix` and `rules_dir` (team review rules, `.minion/review/*.md`). An agent with no model anywhere uses the worker's `MINION_MODEL`.
+
+**Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
+
+### Team skills
+
+A skill is one Markdown file, `NAME.md` in `skills_dir`. An agent gets the skills its `skills` line names, and no others.
+
+```markdown
+---
+description: When adding a sensor
+---
+# Adding a sensor
+1. ...
+```
+
+The agent is given each skill's path and description (or first line) and reads the file when it applies. A named skill that is missing blocks the task. Agents cannot edit skills.
 
 ```bash
 minion findings TASK_ID          # what the review found

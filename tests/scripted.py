@@ -86,4 +86,12 @@ def _tests(prompt: str) -> ModelResponse:
     return ModelResponse(parts=[write])
 
 
-model = FunctionModel(_respond, model_name="scripted")
+def _recording(messages, info):
+    seen.append((info.instructions or "", str(messages[0].parts[-1].content)))
+    return _respond(messages, info)
+
+
+seen: list[tuple[str, str]] = []  # (instructions, first prompt) of every request
+
+
+model = FunctionModel(_recording, model_name="scripted")

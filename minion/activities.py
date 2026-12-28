@@ -10,10 +10,11 @@ import httpx
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from . import checkout, config, pr, settings, verify
+from . import checkout, config, modelspec, pr, review, settings, verify
 from .github import GitHub
 from .localrun import LocalDocker
 from .models import (
+    ROLES,
     AddressInput,
     Comment,
     Commit,
@@ -30,8 +31,6 @@ from .store import Store
 GUIDANCE_CHARS = 20_000
 RULES_CHARS = 20_000
 DIFF_CHARS = 60_000
-RULES_DIR = ".minion/review"
-SKILLS_DIR = ".minion/skills"
 COMMENT_CHARS = 4_000
 MAX_COMMENTS = 30
 REPLY_MARK = re.compile(r"<!-- open-minion-reply:(\d+) -->")
@@ -117,21 +116,18 @@ def prepare(task: TaskInput) -> Prepared:
     path = _dir(task.task_id)
     shutil.rmtree(path, ignore_errors=True)
     checkout.clone(_url(task.repo), path, base_sha, branch, gh.token(task.repo))
-    text = checkout.read_at(path, base_sha, config.CONFIG_PATH)
-    if text is None:
-        raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
-    repo_config = config.parse(text)
+    repo_config = config.load(path, base_sha, default)
     provider = verify.provider(_provider_name(task, repo_config), gh)
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
-    guidance = checkout.read_at(path, base_sha, "AGENTS.md") or ""
-    rules, skills = _team_files(path, base_sha)
+    _check_models(repo_config)
+    rules, skills = _team_files(path, base_sha, repo_config)
     return Prepared(
         rules=rules,
         skills=skills,
         title=issue["title"],
         body=issue.get("body") or "",
-        guidance=guidance[:GUIDANCE_CHARS],
+        guidance=_guidance(path, base_sha, repo_config),
         default_branch=default,
         base_sha=base_sha,
         branch=branch,
@@ -145,18 +141,34 @@ def _provider_name(task: TaskInput, repo_config: RepoConfig) -> str:
     return "local" if task.local else repo_config.verify.provider
 
 
-def _team_files(path: Path, sha: str) -> tuple[str, list[str]]:
-    """Review rules and a one-line index of skills, both as of the base commit."""
+def _guidance(path: Path, sha: str, repo_config: RepoConfig) -> str:
+    return (checkout.read_at(path, sha, repo_config.instructions) or "")[:GUIDANCE_CHARS]
+
+
+def _check_models(repo_config: RepoConfig) -> None:
+    """Fail before any work when an agent's model cannot be used on this worker."""
+    agents = repo_config.agents
+    off = {r for r in ("test", "review") if not getattr(agents, r).enabled}
+    used = [repo_config.model_name(r) for r in ROLES if r not in off]
+    for name in dict.fromkeys(filter(None, used)):
+        if problem := modelspec.problem(repo_config.models[name]):
+            raise config.ConfigError(f"model {name}: {problem}")
+
+
+def _team_files(path: Path, sha: str, repo_config: RepoConfig) -> tuple[str, dict[str, str]]:
+    """Review rules and what each configured skill is for, both as of the base commit."""
     rules = [
         f"## {name}\n{checkout.read_at(path, sha, name) or ''}"
-        for name in checkout.list_at(path, sha, RULES_DIR)
+        for name in checkout.list_at(path, sha, repo_config.agents.review.rules_dir)
     ]
-    skills = []
-    for name in checkout.list_at(path, sha, SKILLS_DIR):
-        lines = (checkout.read_at(path, sha, name) or "").strip().splitlines()
-        first = lines[0].lstrip("# ")[:200] if lines else ""
-        skills.append(f"{name}: {first}")
-    return "\n\n".join(rules)[:RULES_CHARS], skills[:30]
+    skills = {}
+    for role in ROLES:
+        for name in getattr(repo_config.agents, role).skills:
+            file = f"{repo_config.skills_dir}/{name}.md"
+            if (text := checkout.read_at(path, sha, file)) is None:
+                raise config.ConfigError(f"agents.{role}.skills: {file} is missing")
+            skills[name] = review.skill_summary(text)
+    return "\n\n".join(rules)[:RULES_CHARS], skills
 
 
 def _trusted(gh: GitHub, repo: str):
@@ -229,19 +241,17 @@ def prepare_followup(task: AddressInput) -> Followup:
     path = _dir(task.task_id)
     shutil.rmtree(path, ignore_errors=True)
     checkout.clone(_url(task.repo), path, head_sha, branch, gh.token(task.repo))
-    text = checkout.read_at(path, base_sha, config.CONFIG_PATH)
-    if text is None:
-        raise config.ConfigError(f"{config.CONFIG_PATH} is missing on {default}")
-    repo_config = config.parse(text)
+    repo_config = config.load(path, base_sha, default)
     provider = verify.provider(_provider_name(task, repo_config), gh)
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
-    rules, skills = _team_files(path, base_sha)
+    _check_models(repo_config)
+    rules, skills = _team_files(path, base_sha, repo_config)
     issue = gh.issue(task.repo, task.issue)
     prepared = Prepared(
         title=issue["title"],
         body=issue.get("body") or "",
-        guidance=(checkout.read_at(path, base_sha, "AGENTS.md") or "")[:GUIDANCE_CHARS],
+        guidance=_guidance(path, base_sha, repo_config),
         default_branch=default,
         base_sha=head_sha,  # so that only what this run changes is checked
         branch=branch,
@@ -301,6 +311,10 @@ def commit_and_push(
 ) -> Commit:
     path = Path(prepared.checkout)
     made = checkout.commit(path, prepared.base_sha, message, only, frozen, allow_empty, previous)
+    # The instructions file feeds every later task, whatever it is called.
+    instructions = prepared.config.instructions
+    if instructions in made.changed and instructions not in made.flagged:
+        made.flagged = sorted([*made.flagged, instructions])
     checkout.push(path, made.sha, prepared.branch, _github().token(task.repo))
     return made
 
@@ -366,10 +380,12 @@ def record_checks(task_id: str, attempt: int, sha: str, result: VerifyResult) ->
 
 @activity.defn
 def record_usage(
-    task_id: str, run: str, input_tokens: int, output_tokens: int, cost: float | None
+    task_id: str, run: str, model: str, input_tokens: int, output_tokens: int, cost: float | None
 ) -> None:
-    settings_ = _settings()
-    model = settings_.review_model if run.endswith("minion_reviewer") else settings_.model
+    """`model` is from the repository's config, or "" for the worker's own setting."""
+    if not model:
+        settings_ = _settings()
+        model = settings_.review_model if run.endswith("minion_reviewer") else settings_.model
     _store().usage(task_id, run, model, input_tokens, output_tokens, cost)
 
 

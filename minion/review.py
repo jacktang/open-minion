@@ -48,6 +48,21 @@ def select(
     return ranked[:MAX_FINDINGS]
 
 
+def skill_summary(text: str) -> str:
+    """What a skill is for: its front-matter `description`, or else its first line."""
+    lines = text.strip().splitlines()
+    if lines and lines[0].strip() == "---":
+        for number, line in enumerate(lines[1:], start=1):
+            if line.strip() == "---":
+                lines = lines[number + 1 :]
+                break
+            key, _, value = line.partition(":")
+            if key.strip() == "description" and value.strip():
+                return value.strip().strip("\"'")[:200]
+    first = next((line for line in lines if line.strip()), "")
+    return first.lstrip("# ").strip()[:200]
+
+
 def is_test(path: str, patterns: list[str]) -> bool:
     """A pattern with a slash matches the whole path, otherwise the file name."""
     name = path.rsplit("/", 1)[-1]

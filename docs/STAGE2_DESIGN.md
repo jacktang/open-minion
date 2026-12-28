@@ -53,7 +53,7 @@ Everything happens in the existing workflow, before the PR is opened. New states
 | Tools | Read and search only |
 | Sees | The issue, the diff, `AGENTS.md`, the checkout |
 | Does not see | The plan, or the code agent's conversation and summary |
-| Model | `MINION_REVIEW_MODEL`, default `MINION_MODEL` |
+| Model | `agents.review.model`, else `agents.default.model` (section 9). With neither: `MINION_REVIEW_MODEL`, else `MINION_MODEL` |
 | Limit | 8 minutes and 25 requests per pass |
 
 It runs twice: a **general** pass, then a **team rules** pass if `.minion/review/*.md` exists. Rules are read from the base commit.
@@ -112,7 +112,7 @@ Differences from a first run, each of which needs a test:
 | Job | Add missing tests for the diff and try inputs that break it |
 
 - The path rule is enforced at commit time, like the protected paths: a change outside test paths rejects the test commit.
-- Test paths come from `.minion/config.yaml`, defaulting to `tests/**`, `test/**`, `test_*`, `*_test.*` and `*.test.*`.
+- Test paths come from `agents.test.paths`, defaulting to `tests/**`, `test/**`, `test_*`, `*_test.*` and `*.test.*`.
 - If a new test fails, the code agent fixes the source. **It may not edit the tester's tests.** This also is checked at commit time.
 - A test that is wrong therefore cannot be "fixed" away. When repairs run out, Minion restores the last passing files and lists the failing test in the PR for a person to judge.
 
@@ -120,7 +120,7 @@ The configured CI/CD provider (section 7) still decides pass or fail. "Verify" m
 
 ## 6. Team skills
 
-Markdown files in `.minion/skills/`. The code, test and review agents get each file's name and first line, and read a file with their existing tools when it applies. No new tool or loader. `.minion/` is already read-only to agents.
+Markdown files in `skills_dir` (default `.minion/skills/`). Each agent gets the path and description of the skills its `skills` line names, and reads a file with its existing tools when it applies. No new tool or loader. `.minion/` is already read-only to agents.
 
 ## 7. CI/CD providers
 
@@ -143,7 +143,7 @@ class Verifier(Protocol):
 - The provider is read from the base commit, so a task cannot switch it.
 
 ```yaml
-# .minion/config.yaml
+# .minion/factory.yaml
 verify:
   provider: github-actions     # the default, so existing files still work
   workflow: minion-verify.yml
@@ -233,15 +233,19 @@ A finding nobody reacts to counts as neither, so a low 👎 rate may only mean n
 
 ## 9. Configuration, security and compatibility
 
+The factory config is `.minion/factory.yaml`; the [README](../README.md#factory-config) lists every option. An old `.minion/config.yaml` is still read when there is no `factory.yaml`.
+
 ```yaml
-review:
-  enabled: true
-  fix: [high, medium]   # empty list: report only
-tests:
-  enabled: false
+models:
+  opus: {api: anthropic, model: claude-opus-5-6, key_env: ANTHROPIC_API_KEY}
+agents:
+  review: {enabled: true, model: opus, fix: [high, medium]}   # fix: [] reports only
+  test: {enabled: false}
 ```
 
-- `.minion/config.yaml` rejects unknown keys, so upgrade the worker before a repository adds any of these.
+- A repository defines models and agents choose them by name. The workflow passes a description of the model with each run; the worker builds it, reading the key from its environment then. Keys never enter the task history.
+- Because the repository chooses `base_url` and `key_env`, the worker only calls the official Anthropic, OpenAI and DeepSeek hosts and those in `MINION_MODEL_HOSTS`, and `key_env` must end in `_API_KEY`.
+- `.minion/factory.yaml` rejects unknown keys, so upgrade the worker before a repository adds any of these.
 - A repository without them behaves as the MVP does.
 - New workflow steps change Temporal history. Finish or cancel open tasks before upgrading, or guard the new steps with `workflow.patched`.
 - The diff, comments, rules and build logs are untrusted text to every agent. The reviewer can be steered by text in the code it reviews, so **a clean review is never a reason to skip human review**.

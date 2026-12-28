@@ -37,7 +37,7 @@ def make_repo(tmp_path, monkeypatch, title="Add is wrong", config=CONFIG, extra=
     files = {
         "calc.py": "def add(a, b):\n    return a - b\n",
         "test_smoke.py": "def test_smoke():\n    pass\n",
-        ".minion/config.yaml": config,
+        ".minion/factory.yaml": config,
         ".github/workflows/minion-verify.yml": WORKFLOW,
     } | (extra or {})
     for name, text in files.items():

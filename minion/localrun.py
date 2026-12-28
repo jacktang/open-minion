@@ -73,7 +73,7 @@ class LocalDocker:
 
     def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
         if not config.local:
-            return "verify.local is not set in .minion/config.yaml"
+            return "verify.local is not set in .minion/factory.yaml"
         if missing := [s for s in config.required_steps if s not in config.local.steps]:
             return f"verify.local.steps lacks {', '.join(missing)}"
         if not shutil.which("docker"):

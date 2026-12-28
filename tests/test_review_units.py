@@ -76,3 +76,11 @@ def test_commit_refuses_protected_paths(tmp_path, path):
     with pytest.raises(checkout.ForbiddenChange):
         checkout.commit(tmp_path, base, "change")
     assert checkout.head(tmp_path) == base
+
+
+def test_skill_summary():
+    assert review.skill_summary("# Add a sensor\n\nSteps") == "Add a sensor"
+    front = "---\nname: x\ndescription: 'When adding a sensor'\n---\n# Title"
+    assert review.skill_summary(front) == "When adding a sensor"
+    assert review.skill_summary("---\nname: x\n---\n\n# Title") == "Title"
+    assert review.skill_summary("") == ""

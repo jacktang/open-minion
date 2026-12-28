@@ -1,8 +1,9 @@
 """Data passed between the CLI, the workflow and the activities."""
 
-from typing import Literal
+from pathlib import PurePosixPath
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 Mode = Literal["change", "investigate", "address"]
 CheckStatus = Literal["PASS", "FAIL", "NOT_RUN"]
@@ -35,11 +36,6 @@ class Limits(Strict):
     max_repairs: int = Field(default=2, ge=0, le=5)
 
 
-class ReviewConfig(Strict):
-    enabled: bool = False
-    fix: list[Severity] = ["high", "medium"]
-
-
 DEFAULT_TEST_PATHS = [
     "tests/**",
     "**/tests/**",
@@ -51,17 +47,97 @@ DEFAULT_TEST_PATHS = [
 ]
 
 
-class TestsConfig(Strict):
+def _inside_repo(path: str) -> str:
+    parts = PurePosixPath(path).parts
+    if not parts or path.startswith("/") or ".." in parts or "\\" in path:
+        raise ValueError(f"must be a path inside the repository: {path!r}")
+    return str(PurePosixPath(path))
+
+
+def _inside_minion(path: str) -> str:
+    """Under .minion/, which no agent can write."""
+    path = _inside_repo(path)
+    if not path.startswith(".minion/"):
+        raise ValueError(f"must be under .minion/: {path!r}")
+    return path
+
+
+RepoPath = Annotated[str, AfterValidator(_inside_repo)]
+MinionPath = Annotated[str, AfterValidator(_inside_minion)]
+Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+
+
+class Price(Strict):
+    """USD per million tokens."""
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+
+
+class ModelDef(Strict):
+    """A model the repository defines. The key itself stays in the worker's environment."""
+
+    api: Literal["openai", "anthropic"]
+    model: str = Field(min_length=1, max_length=200)
+    base_url: str | None = None
+    key_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*_API_KEY$")
+    price: Price | None = None
+
+
+class Agent(Strict):
+    model: str | None = None  # a name in `models`
+    skills: list[Name] = []
+
+
+class TestAgent(Agent):
     enabled: bool = False
     paths: list[str] = Field(default=DEFAULT_TEST_PATHS, min_length=1)
 
 
+class ReviewAgent(Agent):
+    enabled: bool = False
+    fix: list[Severity] = ["high", "medium"]
+    rules_dir: MinionPath = ".minion/review"
+
+
+class DefaultAgent(Strict):
+    model: str | None = None
+
+
+Role = Literal["plan", "investigate", "code", "test", "review"]
+ROLES: tuple[Role, ...] = ("plan", "investigate", "code", "test", "review")
+
+
+class Agents(Strict):
+    default: DefaultAgent = DefaultAgent()
+    plan: Agent = Agent()
+    investigate: Agent = Agent()
+    code: Agent = Agent()
+    test: TestAgent = TestAgent()
+    review: ReviewAgent = ReviewAgent()
+
+
 class RepoConfig(Strict):
     version: Literal[1]
+    skills_dir: MinionPath = ".minion/skills"
+    instructions: RepoPath = "AGENTS.md"
+    models: dict[Name, ModelDef] = {}
+    agents: Agents = Agents()
     verify: VerifyConfig
     limits: Limits = Limits()
-    review: ReviewConfig = ReviewConfig()
-    tests: TestsConfig = TestsConfig()
+
+    @model_validator(mode="after")
+    def _models_exist(self):
+        for role in ("default", *ROLES):
+            name = getattr(self.agents, role).model
+            if name is not None and name not in self.models:
+                defined = ", ".join(self.models) or "none"
+                raise ValueError(f"agents.{role}.model {name!r} is not in models ({defined})")
+        return self
+
+    def model_name(self, role: Role) -> str | None:
+        """The model of an agent, or None for the worker's MINION_MODEL."""
+        return getattr(self.agents, role).model or self.agents.default.model
 
 
 class TaskInput(BaseModel):
@@ -85,7 +161,7 @@ class Prepared(BaseModel):
     checkout: str
     config: RepoConfig
     rules: str = ""
-    skills: list[str] = []
+    skills: dict[str, str] = {}  # name: what it is for
 
 
 class AddressInput(TaskInput):
@@ -139,7 +215,6 @@ class Finding(BaseModel):
 
 class Findings(BaseModel):
     findings: list[Finding]
-    resolved: list[int] = []  # numbers of earlier findings that are now fixed
     resolved: list[int] = []  # numbers of earlier findings that are now fixed
 
 

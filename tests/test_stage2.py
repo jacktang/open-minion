@@ -5,10 +5,11 @@ import sys
 
 from minion import settings
 
+from . import scripted
 from .test_lifecycle import CONFIG, make_repo, pytestmark, scenario, store  # noqa: F401
 
-REVIEW = CONFIG + "review:\n  enabled: true\n"
-TESTS = CONFIG + "tests:\n  enabled: true\n"
+REVIEW = CONFIG + "agents:\n  review: {enabled: true}\n"
+TESTS = CONFIG + "agents:\n  test: {enabled: true}\n"
 RULES = {".minion/review/rules.md": "- Name every number.\n"}
 
 
@@ -122,3 +123,42 @@ def test_local_checks_replace_ci(tmp_path, monkeypatch):
         assert "local Docker, image img" in fake.pulls[0]["body"]
 
     scenario(body, local=True)
+
+
+def test_each_agent_is_told_about_its_own_skills(tmp_path, monkeypatch):
+    agents = (
+        "agents:\n  plan: {skills: [plans]}\n  code: {skills: [add]}\n"
+        "  test: {enabled: true}\n  review: {enabled: true, skills: [add]}\n"
+    )
+    skills = {
+        ".minion/skills/add.md": "---\ndescription: When changing add\n---\n# Changing add\n",
+        ".minion/skills/plans.md": "# How we plan\n",
+    }
+    fake = make_repo(tmp_path, monkeypatch, config=CONFIG + agents, extra=skills)
+    scripted.seen.clear()
+
+    def check(task, made, show):
+        add, plans = ".minion/skills/add.md: When changing add", ".minion/skills/plans.md: How we"
+        wanted = {
+            "Plan the change": (False, True),
+            "smallest change": (True, False),
+            "Write only test": (False, False),
+            "Review the diff": (True, False),
+        }
+        for role, expected in wanted.items():
+            prompts = [prompt for instructions, prompt in scripted.seen if role in instructions]
+            assert prompts, role
+            assert {(add in p, plans in p) for p in prompts} == {expected}, role
+
+    run(fake, check)
+
+
+def test_a_missing_skill_blocks_the_task(tmp_path, monkeypatch):
+    make_repo(tmp_path, monkeypatch, config=CONFIG + "agents:\n  code: {skills: [gone]}\n")
+
+    async def body(handle, task):
+        outcome = await handle.result()
+        assert outcome.state == "BLOCKED"
+        assert ".minion/skills/gone.md is missing" in outcome.reason
+
+    scenario(body)
