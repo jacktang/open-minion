@@ -14,7 +14,7 @@ from minion import settings
 from minion.agents.llm import build_model
 from minion.durable.codec import DATA_CONVERTER
 from minion.durable.workflows import TaskWorkflow
-from minion.factory import config
+from minion.factory import config, team
 from minion.factory import model_rules as modelspec
 from minion.schema import ModelDef
 
@@ -46,6 +46,7 @@ def test_agents_refer_to_models():
         "instructions: ../secrets\n",
         "agents:\n  review: {rules_dir: /etc}\n",
         "agents:\n  code: {skills: ['../../x']}\n",
+        "agents:\n  code: {skills: [Add_Numbers]}\n",
         "review: {enabled: true}\n",
     ],
 )
@@ -132,7 +133,7 @@ def test_shipped_config_is_valid():
     skills = Path(__file__).parent.parent / parsed.skills_dir
     for role in ("plan", "investigate", "code", "test", "review"):
         for name in getattr(parsed.agents, role).skills:
-            assert (skills / f"{name}.md").is_file(), name
+            assert team.skill_problem(name, (skills / name / "SKILL.md").read_text()) is None, name
 
 
 class ModelServer(BaseHTTPRequestHandler):

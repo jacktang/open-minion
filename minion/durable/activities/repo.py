@@ -33,10 +33,9 @@ def prepare(task: TaskInput) -> Prepared:
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
-    rules, skills = team.team_files(path, base_sha, repo_config)
+    rules = team.team_files(path, base_sha, repo_config)
     return Prepared(
         rules=rules,
-        skills=skills,
         title=issue["title"],
         body=issue.get("body") or "",
         guidance=team.guidance(path, base_sha, repo_config),

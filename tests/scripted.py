@@ -6,6 +6,11 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 TEST = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
 
 
+def _loaded(messages: list[ModelMessage]) -> str:
+    """The instructions of the skills loaded in this run."""
+    return "".join(str(getattr(p, "content", "")) for m in messages for p in m.parts)
+
+
 def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     output = info.output_tools[0]
     fields = output.parameters_json_schema["properties"]
@@ -22,7 +27,8 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         return done(findings=_review(prompt), resolved=resolved)
     if "findings" in fields:
         return done(summary="add subtracts", findings=["calc.py"], suggested_next_steps=["fix"])
-    if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):
+    returns = [p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
+    if any(p.tool_name != "load_capability" for p in returns):
         return done(title="Fix add @someone", summary="Fixes #1 by adding", risks=[])
     if "Write only test files" in (info.instructions or ""):
         return _tests(prompt)
@@ -87,11 +93,14 @@ def _tests(prompt: str) -> ModelResponse:
 
 
 def _recording(messages, info):
-    seen.append((info.instructions or "", str(messages[0].parts[-1].content)))
+    seen.append((info.instructions or "", _loaded(messages)))
+    if load and f"- {load}:" in (info.instructions or "") and f"# Skill: {load}" not in seen[-1][1]:
+        return ModelResponse(parts=[ToolCallPart("load_capability", {"id": load})])
     return _respond(messages, info)
 
 
-seen: list[tuple[str, str]] = []  # (instructions, first prompt) of every request
+seen: list[tuple[str, str]] = []  # (instructions, all message text) of every request
+load = ""  # a skill the model loads before it does anything else
 
 
 model = FunctionModel(_recording, model_name="scripted")

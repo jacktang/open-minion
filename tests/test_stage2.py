@@ -3,6 +3,8 @@
 import os
 import sys
 
+import pytest
+
 from minion import settings
 
 from . import scripted
@@ -125,20 +127,24 @@ def test_local_checks_replace_ci(tmp_path, monkeypatch):
     scenario(body, local=True)
 
 
-def test_each_agent_is_told_about_its_own_skills(tmp_path, monkeypatch):
+def skill(name: str, description: str) -> str:
+    return f"---\nname: {name}\ndescription: {description}\n---\n# {name}\nBody of {name}.\n"
+
+
+def test_each_agent_is_offered_its_own_skills(tmp_path, monkeypatch):
     agents = (
-        "agents:\n  plan: {skills: [plans]}\n  code: {skills: [add]}\n"
-        "  test: {enabled: true}\n  review: {enabled: true, skills: [add]}\n"
+        "agents:\n  plan: {skills: [plans]}\n  code: {skills: [add-numbers]}\n"
+        "  test: {enabled: true}\n  review: {enabled: true, skills: [add-numbers]}\n"
     )
     skills = {
-        ".minion/skills/add.md": "---\ndescription: When changing add\n---\n# Changing add\n",
-        ".minion/skills/plans.md": "# How we plan\n",
+        ".minion/skills/add-numbers/SKILL.md": skill("add-numbers", "When changing add"),
+        ".minion/skills/plans/SKILL.md": skill("plans", "When planning"),
     }
     fake = make_repo(tmp_path, monkeypatch, config=CONFIG + agents, extra=skills)
     scripted.seen.clear()
+    monkeypatch.setattr(scripted, "load", "add-numbers")
 
     def check(task, made, show):
-        add, plans = ".minion/skills/add.md: When changing add", ".minion/skills/plans.md: How we"
         wanted = {
             "Plan the change": (False, True),
             "smallest change": (True, False),
@@ -146,19 +152,35 @@ def test_each_agent_is_told_about_its_own_skills(tmp_path, monkeypatch):
             "Review the diff": (True, False),
         }
         for role, expected in wanted.items():
-            prompts = [prompt for instructions, prompt in scripted.seen if role in instructions]
-            assert prompts, role
-            assert {(add in p, plans in p) for p in prompts} == {expected}, role
+            requests = [r for r in scripted.seen if role in r[0]]
+            assert requests, role
+            offered = {
+                ("- add-numbers: When changing add" in i, "- plans: When planning" in i)
+                for i, _ in requests
+            }
+            assert offered == {expected}, role
+            # The body reaches the model once it loads the skill, and only then.
+            assert any("Body of add-numbers." in text for _, text in requests) is expected[0]
+            assert not any("Body of plans." in text for _, text in requests)
 
     run(fake, check)
 
 
-def test_a_missing_skill_blocks_the_task(tmp_path, monkeypatch):
-    make_repo(tmp_path, monkeypatch, config=CONFIG + "agents:\n  code: {skills: [gone]}\n")
+@pytest.mark.parametrize(
+    "files, reason",
+    [
+        ({}, "gone/SKILL.md is missing"),
+        ({".minion/skills/gone.md": "# old layout"}, "gone/SKILL.md is missing"),
+        ({".minion/skills/gone/SKILL.md": "# no front matter"}, "has no front matter"),
+    ],
+)
+def test_a_skill_that_would_not_load_blocks_the_task(tmp_path, monkeypatch, files, reason):
+    config = CONFIG + "agents:\n  code: {skills: [gone]}\n"
+    make_repo(tmp_path, monkeypatch, config=config, extra=files)
 
     async def body(handle, task):
         outcome = await handle.result()
         assert outcome.state == "BLOCKED"
-        assert ".minion/skills/gone.md is missing" in outcome.reason
+        assert reason in outcome.reason
 
     scenario(body)

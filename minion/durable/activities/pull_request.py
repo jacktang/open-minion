@@ -99,7 +99,7 @@ def prepare_followup(task: AddressInput) -> Followup:
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
-    rules, skills = team.team_files(path, base_sha, repo_config)
+    rules = team.team_files(path, base_sha, repo_config)
     issue = gh.issue(task.repo, task.issue)
     prepared = Prepared(
         title=issue["title"],
@@ -111,7 +111,6 @@ def prepare_followup(task: AddressInput) -> Followup:
         checkout=str(path),
         config=repo_config,
         rules=rules,
-        skills=skills,
     )
     diff = checkout.diff(path, f"{base_sha}...{head_sha}")[:DIFF_CHARS]
     return Followup(prepared=prepared, diff=diff, comments=_comments(gh, task.repo, number))
