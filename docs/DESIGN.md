@@ -204,7 +204,7 @@ All three:
 - use one model, `MINION_MODEL`, set on the worker (stage 2 lets a repository choose per agent, see [Stage 2 design §9](STAGE2_DESIGN.md));
 - have no shell, and cannot write `.git`, `.github`, `.minion`, `.env` or key files;
 - share the task's cost and time limits, with at most 50 model requests per run;
-- have fixed instructions in `minion/agents.py`;
+- have fixed instructions in `minion/agents/roles.py`;
 - keep their names stable, because Temporal activity names use them.
 
 Auto-fix is not a separate agent. It is the code agent run again with the approved plan and the end of the failing log, at most `max_repairs` times.
@@ -320,19 +320,20 @@ Source code and issue text are sent to the model provider. Confirm that this is 
 ```text
 minion/
   cli.py          # Typer commands
-  worker.py       # Temporal worker
-  workflow.py     # lifecycle
-  activities.py   # I/O steps
-  agents.py       # planner, investigator and coder
-  checkout.py     # clone, path checks, commit
-  verify.py       # wait for the workflow run, read logs
-  github.py       # issue, push, cancel, draft PR
-  config.py       # .minion/factory.yaml
+  settings.py     # worker environment
+  schema.py       # shared data types
   store.py        # DuckDB
+  factory/        # what the repository asks for: factory.yaml, model rules, team files
+  agents/         # roles, what they can do, and the models they run on
+  durable/        # Temporal: worker, codec, workflows/ and activities/
+  ci/             # who verifies a commit: GitHub Actions, local Docker
+  scm/            # git and GitHub: checkout, path rules, diffs, PR text
 tests/
 ```
 
-`agents.py` is the only module that imports the agent libraries, and `verify.py` the only one that knows about Actions, so either can be replaced.
+Imports go one way, and `tests/test_layout.py` enforces it: `cli` uses `durable`, which uses `agents`, `ci`, `scm` and `factory`; all of them rest on `schema` and `settings`.
+
+Only `agents/` builds agents, so the agent libraries can be replaced there (the workflows also use their run and usage types). A new CI provider is one module in `ci/`. Temporal records workflow class names, activity function names and agent names in every task's history, so renaming one breaks running tasks; moving a module does not.
 
 ## 12. Build order
 

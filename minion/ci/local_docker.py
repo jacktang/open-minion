@@ -13,8 +13,8 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from . import checkout
-from .models import Check, VerifyConfig, VerifyResult
+from ..schema import Check, VerifyConfig, VerifyResult
+from ..scm import checkout
 
 STEP_SECONDS = 900
 LOG_TAIL_CHARS = 20_000

@@ -139,7 +139,7 @@ class Verifier(Protocol):
 
 - `VerifyResult` keeps its four states (`pending`, `passed`, `failed`, `infrastructure`), checks and log tail. `run_id` changes from a number to text.
 - The workflow, repair loop and PR body use only this interface.
-- Today's `verify.py` becomes the GitHub Actions provider. A new provider is one module and one config block.
+- GitHub Actions is `ci/github_actions.py`. A new provider is one module in `ci/` and one config block.
 - The provider is read from the base commit, so a task cannot switch it.
 
 ```yaml

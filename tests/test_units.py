@@ -7,9 +7,12 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.workspaces import WorkspaceRef
 from pydantic_ai_harness.file_system import FileSystem
 
-from minion import checkout, config, pr, verify
-from minion.agents import PROTECTED, WRITE_TOOLS, TaskCheckout
+from minion.agents.capabilities import PROTECTED, WRITE_TOOLS, TaskCheckout
+from minion.ci import github_actions as verify
 from minion.cli import load_env, parse_issue_url
+from minion.factory import config
+from minion.scm import checkout
+from minion.scm import pr_text as pr
 
 
 @pytest.fixture

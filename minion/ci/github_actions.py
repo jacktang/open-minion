@@ -1,18 +1,11 @@
-"""CI/CD providers: each turns a run for one commit into check results.
-
-A provider has `preflight`, `poll` and `cancel`. GitHub Actions is the default, and this is the
-only module that knows about it. `localrun` is the other one, chosen with `--local`.
-"""
+"""GitHub Actions, the default provider. The only module of `ci` that knows about it."""
 
 from pathlib import Path
-from typing import Protocol
 
-from . import checkout
-from .github import GitHub
-from .localrun import LocalDocker
-from .models import Check, VerifyConfig, VerifyResult
-
-LOG_TAIL_CHARS = 20_000
+from ..schema import Check, VerifyConfig, VerifyResult
+from ..scm import checkout
+from ..scm.github import GitHub
+from .base import LOG_TAIL_CHARS
 
 
 def evaluate(required: list[str], jobs: list[dict]) -> list[Check]:
@@ -60,17 +53,6 @@ def poll(
     return VerifyResult(state="failed", checks=checks, log_tail=tail, **base)
 
 
-class Verifier(Protocol):
-    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
-        """Why the repository is not set up, or None."""
-
-    def poll(
-        self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
-    ) -> VerifyResult: ...
-
-    def cancel(self, repo: str, branch: str) -> None: ...
-
-
 class GitHubActions:
     def __init__(self, gh: GitHub):
         self.gh = gh
@@ -87,7 +69,3 @@ class GitHubActions:
 
     def cancel(self, repo: str, branch: str) -> None:
         self.gh.cancel_runs(repo, branch)
-
-
-def provider(name: str, gh: GitHub) -> Verifier:
-    return LocalDocker() if name == "local" else GitHubActions(gh)

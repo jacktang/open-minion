@@ -6,8 +6,9 @@ import sys
 
 import pytest
 
-from minion import checkout, localrun
-from minion.models import LocalChecks, VerifyConfig
+from minion.ci import local_docker as localrun
+from minion.schema import LocalChecks, VerifyConfig
+from minion.scm import checkout
 
 FAKE = f"""#!{sys.executable}
 import subprocess, sys

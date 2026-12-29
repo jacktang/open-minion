@@ -14,12 +14,13 @@ from pydantic_ai_harness.temporal import PydanticAIPlugin
 from temporalio.client import WorkflowFailureError, WorkflowUpdateFailedError
 from temporalio.testing import WorkflowEnvironment
 
-from minion import checkout, settings
-from minion.codec import DATA_CONVERTER
-from minion.models import TaskInput
+from minion import settings
+from minion.durable.codec import DATA_CONVERTER
+from minion.durable.worker import build_worker
+from minion.durable.workflows import TaskWorkflow
+from minion.schema import TaskInput
+from minion.scm import checkout
 from minion.store import Store
-from minion.worker import build_worker
-from minion.workflow import TaskWorkflow
 
 from .fake_github import FakeGitHub
 

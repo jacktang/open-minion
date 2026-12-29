@@ -9,9 +9,10 @@ from pydantic_ai_harness.temporal import PydanticAIPlugin
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from . import activities, settings
+from .. import settings
+from . import activities
 from .codec import DATA_CONVERTER
-from .workflow import AddressWorkflow, TaskWorkflow
+from .workflows import AddressWorkflow, TaskWorkflow
 
 
 def configure_telemetry() -> None:
