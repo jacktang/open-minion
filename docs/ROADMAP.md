@@ -1,7 +1,7 @@
 # Open Minion: Roadmap from MVP to Product
 
-**Date:** 2026-12-27 · **Status:** Draft for discussion
-**Related:** [PRD](minion-prd.md) · [Design](DESIGN.md) · [Uber architecture reference](uber_factory_engineering_architecture_reference.md)
+**Date:** 2026-12-29 · **Status:** Draft for discussion
+**Related:** [PRD](minion-prd.md) · [Design](DESIGN.md) · [Next stage plan](NEXT_STAGE_PLAN.md) · [Uber architecture reference](uber_factory_engineering_architecture_reference.md)
 
 ## 1. Goal
 
@@ -18,8 +18,9 @@ Stages have **exit criteria, not dates**. A stage starts when the one before it 
 | ESP32 simulator in the loop (Velxio) | [open-minion-demo](https://github.com/jacktang/open-minion-demo) |
 | Live runs with a real model | Draft PRs: [`minion --version`](https://github.com/jacktang/open-minion/pull/5), [alarm hysteresis](https://github.com/jacktang/open-minion-demo/pull/2) (all four steps passed) |
 | Web UI design (not built) | Design canvas with sample data |
+| Review and test roles, `minion address`, local checks, per-agent models, team skills (stage 2, without Workers Builds) | In the repository, with tests; not yet run with a real model |
 
-Two runs on small issues show that the path works. They say nothing about how often it works.
+Two runs on small issues show that the path works. They say nothing about how often it works. Stage 1 has not been run, so the [next stage](NEXT_STAGE_PLAN.md) does it before stage 3.
 
 ## 3. Measured in every stage
 
