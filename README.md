@@ -135,6 +135,8 @@ Results and licence notes are in [the simulator plan](docs/FIRMWARE_SIM_PLAN.md)
 
 ```yaml
 version: 1
+defaults: true                    # Minion's skill for each role
+team: .minion/team                # see Skills below
 skills_dir: .minion/skills        # must be under .minion/
 instructions: AGENTS.md
 
@@ -171,16 +173,26 @@ limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}   # max_repairs: 0 to
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
 
-### Team skills
+### Skills
 
-Skills follow the [Agent Skills](https://agentskills.io/specification) layout and are loaded by Pydantic AI's `Skills` capability: one folder per skill in `skills_dir`, holding a `SKILL.md`.
+Skills follow the [Agent Skills](https://agentskills.io/specification) layout, one folder per skill with a `SKILL.md`, and are loaded by Pydantic AI's `Skills` capability. They come from three places:
 
-```text
-.minion/skills/
-  add-a-sensor/
-    SKILL.md
-    references/pins.md     # optional; the agent can read it
+| Named in `factory.yaml` as | Comes from |
+|---|---|
+| `add-a-sensor` | The project: `skills_dir/add-a-sensor/` |
+| `team:code-style` | The team: `skills/code-style/` in `team` |
+| `minion:code-review` | Minion, one skill per role |
+
+```yaml
+defaults: true                 # each agent gets Minion's skill for its role
+team: .minion/team             # default, or {repo: your-org/team-factory, ref: v1.0.0, path: .}
+agents:
+  default: {skills: [team:code-style]}            # every agent
+  code:    {skills: [add-a-sensor]}
+  review:  {enabled: true, without: [minion:code-review], skills: [team:code-review]}
 ```
+
+A team folder holds `skills/` and `review/` (rules for the review agent), never config. A team repository must be listed in the worker's `.env`, such as `MINION_TEAM_REPOS=your-org/team-factory`, and `ref` is a tag or a full commit SHA.
 
 ```markdown
 ---
@@ -191,7 +203,7 @@ description: When adding a sensor
 1. ...
 ```
 
-To install a skill, copy its folder into `skills_dir`, name it in an agent's `skills`, and merge. An agent is offered the skills its `skills` line names, and no others: it sees each name and description, and loads the instructions when they apply. A named skill that is missing or has no `description` blocks the task. Agents cannot edit skills, and cannot run a skill's scripts, having no shell.
+To install a skill, copy its folder into `skills_dir`, name it on an agent, and merge. An agent sees the name and description of its skills, with `team:x` shown as `team-x`, and loads one when it applies. A named skill that is missing or has no `description` blocks the task. Agents cannot edit skills, and cannot run a skill's scripts, having no shell. The task log lists what each agent was offered. See [Factory config design](docs/CONFIG_DESIGN.md).
 
 ```bash
 minion findings TASK_ID          # what the review found

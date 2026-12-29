@@ -1,4 +1,6 @@
 version: 1
+defaults: true                    # each agent gets Minion's skill for its role
+# team: .minion/team              # default; or {repo: owner/name, ref: v1.0.0, path: .}
 skills_dir: .minion/skills        # must be under .minion/
 instructions: AGENTS.md
 

@@ -3,7 +3,14 @@
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 Mode = Literal["change", "investigate", "address"]
 CheckStatus = Literal["PASS", "FAIL", "NOT_RUN"]
@@ -66,7 +73,36 @@ RepoPath = Annotated[str, AfterValidator(_inside_repo)]
 MinionPath = Annotated[str, AfterValidator(_inside_minion)]
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 # As https://agentskills.io/specification has it.
-SkillName = Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)]
+# `name` is the project's, `team:name` the team's and `minion:name` one of Minion's.
+SkillRef = Annotated[str, Field(pattern=r"^(team:|minion:)?[a-z0-9]+(-[a-z0-9]+)*$")]
+# Minion's own skill of each role, in `factory/builtin/`.
+MINION_SKILLS = {
+    "plan": "plan-a-change",
+    "investigate": "investigate",
+    "code": "small-change",
+    "test": "write-tests",
+    "review": "code-review",
+}
+# Where the worker puts a task's skills in its checkout. Never committed.
+LOADED_SKILLS = ".minion/.skills"
+
+
+def skill_name(ref: str) -> str:
+    """The name the model sees. A skill name cannot hold a colon."""
+    return ref.replace(":", "-")
+
+
+class TeamRepo(Strict):
+    """A GitHub repository holding the team's `skills/` and `review/`."""
+
+    repo: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$")
+    ref: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$")  # a tag or a commit
+    path: str = "."
+
+    @field_validator("path")
+    @classmethod
+    def _inside(cls, path: str) -> str:
+        return path if path == "." else _inside_repo(path)
 
 
 class Price(Strict):
@@ -88,7 +124,8 @@ class ModelDef(Strict):
 
 class Agent(Strict):
     model: str | None = None  # a name in `models`
-    skills: list[SkillName] = []
+    skills: list[SkillRef] = []
+    without: list[SkillRef] = []
 
 
 class TestAgent(Agent):
@@ -104,6 +141,7 @@ class ReviewAgent(Agent):
 
 class DefaultAgent(Strict):
     model: str | None = None
+    skills: list[SkillRef] = []  # for every agent
 
 
 Role = Literal["plan", "investigate", "code", "test", "review"]
@@ -121,6 +159,8 @@ class Agents(Strict):
 
 class RepoConfig(Strict):
     version: Literal[1]
+    defaults: bool = True  # give each agent Minion's skill for its role
+    team: MinionPath | TeamRepo = ".minion/team"
     skills_dir: MinionPath = ".minion/skills"
     instructions: RepoPath = "AGENTS.md"
     models: dict[Name, ModelDef] = {}
@@ -136,6 +176,32 @@ class RepoConfig(Strict):
                 defined = ", ".join(self.models) or "none"
                 raise ValueError(f"agents.{role}.model {name!r} is not in models ({defined})")
         return self
+
+    @model_validator(mode="after")
+    def _skills_exist(self):
+        for role in ("default", *ROLES):
+            agent = getattr(self.agents, role)
+            for ref in [*agent.skills, *getattr(agent, "without", [])]:
+                source, _, name = ref.rpartition(":")
+                if source == "minion" and name not in MINION_SKILLS.values():
+                    known = ", ".join(MINION_SKILLS.values())
+                    raise ValueError(f"{ref} is not one of Minion's skills ({known})")
+                if not source and name.startswith(("team-", "minion-")):
+                    raise ValueError(f"project skill {name!r} may not start with team- or minion-")
+                if len(skill_name(ref)) > 64:
+                    raise ValueError(f"skill name too long: {ref}")
+        return self
+
+    def skills_for(self, role: Role) -> list[str]:
+        """The skills an agent is offered, as written in the config."""
+        agent = getattr(self.agents, role)
+        own = [f"minion:{MINION_SKILLS[role]}"] if self.defaults else []
+        found = dict.fromkeys([*own, *self.agents.default.skills, *agent.skills])
+        return [ref for ref in found if ref not in agent.without]
+
+    def active_roles(self) -> list[Role]:
+        off = {r for r in ("test", "review") if not getattr(self.agents, r).enabled}
+        return [r for r in ROLES if r not in off]
 
     def model_name(self, role: Role) -> str | None:
         """The model of an agent, or None for the worker's MINION_MODEL."""
@@ -163,6 +229,7 @@ class Prepared(BaseModel):
     checkout: str
     config: RepoConfig
     rules: str = ""
+    skills: dict = {}  # where each agent's skills came from, for the task log
 
 
 class AddressInput(TaskInput):

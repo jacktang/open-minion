@@ -51,6 +51,7 @@ class AddressWorkflow(Steps):
         await self._enter("PREPARING", actor=task.created_by)
         found: Followup = await self._git(act.prepare_followup, task, seconds=900)
         prepared = found.prepared
+        await self._audit("CONFIG", skills=prepared.skills)
         self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
         if not found.comments:
             return "COMPLETED", "no comments to address"

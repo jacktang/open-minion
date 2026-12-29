@@ -2,10 +2,11 @@
 
 import base64
 import os
+import re
 import subprocess
 from pathlib import Path
 
-from ..schema import Commit
+from ..schema import LOADED_SKILLS, Commit
 from .paths import flagged, forbidden, is_test
 
 
@@ -69,6 +70,35 @@ def list_at(checkout: Path, sha: str, directory: str) -> list[str]:
     return sorted(n for n in names.split("\0") if n.endswith(".md"))
 
 
+def files_at(checkout: Path, sha: str, directory: str) -> list[tuple[str, str, int]]:
+    """(path below `directory`, blob, size) of every regular file in it at `sha`."""
+    scope = [] if directory == "." else ["--", f"{directory}/"]
+    out = git(checkout, "ls-tree", "-r", "-l", "-z", sha, *scope)
+    prefix = "" if directory == "." else f"{directory}/"
+    found = []
+    for entry in filter(None, out.split("\0")):
+        meta, path = entry.split("\t", 1)
+        mode, _, blob, size = meta.split()
+        if mode in ("100644", "100755"):  # no symlinks or submodules
+            found.append((path.removeprefix(prefix), blob, int(size)))
+    return found
+
+
+def read_blob(checkout: Path, blob: str) -> bytes:
+    cmd = ["git", "cat-file", "blob", blob]
+    done = subprocess.run(cmd, cwd=checkout, env=_env(None), capture_output=True)
+    if done.returncode:
+        raise CheckoutError(f"git cat-file failed: {done.stderr.decode(errors='replace')[-2000:]}")
+    return done.stdout
+
+
+def clone_at(url: str, dest: Path, ref: str, token: str | None) -> str:
+    """Clones without a working tree and returns the commit of a tag or a full commit SHA."""
+    git(None, "clone", "--quiet", "--no-checkout", url, str(dest), token=token)
+    name = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else f"refs/tags/{ref}"
+    return git(dest, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").strip()
+
+
 def diff(checkout: Path, *revisions: str) -> str:
     return git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", *revisions)
 
@@ -98,7 +128,7 @@ def head(checkout: Path) -> str:
 def restore(checkout: Path, good_sha: str, message: str) -> str:
     """A new commit with the files of `good_sha`. History is not rewritten."""
     git(checkout, "read-tree", "-u", "--reset", good_sha)
-    git(checkout, "clean", "-fdxq")
+    git(checkout, "clean", "-fdxq", "-e", f"/{LOADED_SKILLS}/")
     if git(checkout, "status", "--porcelain").strip():
         _commit(checkout, message)
     return head(checkout)
@@ -135,7 +165,7 @@ def commit(
     not from HEAD, so a retry after the commit was made gets the same answer.
     """
     # `--force`: nothing has run here, so every ignored file is one the agent wrote.
-    git(checkout, "add", "--all", "--force")
+    git(checkout, "add", "--all", "--force", "--", ".", f":(exclude){LOADED_SKILLS}")
     changed = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", base_sha)
     paths = [p for p in changed.split("\0") if p]
     if not paths and not allow_empty:

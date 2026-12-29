@@ -8,7 +8,7 @@ from temporalio.exceptions import ApplicationError
 
 from ... import settings
 from ...factory import config
-from ...schema import RepoConfig, TaskInput
+from ...schema import RepoConfig, TaskInput, TeamRepo
 from ...scm import checkout
 from ...scm.github import GitHub
 from ...store import Store
@@ -32,6 +32,23 @@ def task_dir(task_id: str) -> Path:
 
 def repo_url(repo: str) -> str:
     return f"{load_settings().git_base}/{repo}.git"
+
+
+def team_fetcher(gh: GitHub):
+    """Clones a team repository with the worker's access to that repository."""
+
+    def fetch(source: TeamRepo, dest: Path) -> str:
+        try:
+            token = gh.token(source.repo)
+            return checkout.clone_at(repo_url(source.repo), dest, source.ref, token)
+        except checkout.CheckoutError as exc:
+            # A network error is worth another try. A missing repository or ref is not.
+            permanent = ("not found", "does not exist", "Authentication failed", "single revision")
+            if any(reason in str(exc) for reason in permanent):
+                raise config.ConfigError(f"cannot read {source.repo}@{source.ref}: {exc}") from exc
+            raise
+
+    return fetch
 
 
 def blocking(fn):

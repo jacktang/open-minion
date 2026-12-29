@@ -17,7 +17,17 @@ with workflow.unsafe.imports_passed_through():
 
     from ...agents import SETTINGS, coder, team_skills
     from ...factory import model_rules
-    from ...schema import Commit, Plan, Prepared, ReviewFinding, Role, TaskInput, VerifyResult
+    from ...schema import (
+        LOADED_SKILLS,
+        Commit,
+        Plan,
+        Prepared,
+        ReviewFinding,
+        Role,
+        TaskInput,
+        VerifyResult,
+        skill_name,
+    )
     from ...scm import pr_text
     from .. import activities as act
 
@@ -183,7 +193,7 @@ class Steps(PydanticAIWorkflow):
         limits = prepared.config.limits
         name = prepared.config.model_name(role)
         model = model_rules.encode(prepared.config.models[name]) if name else None
-        skills = getattr(prepared.config.agents, role).skills
+        skills = [skill_name(ref) for ref in prepared.config.skills_for(role)]
         left = Decimal(str(limits.max_cost_usd)) - self.cost
         seconds = (self.deadline - workflow.now()).total_seconds()
         if left <= 0:
@@ -200,7 +210,7 @@ class Steps(PydanticAIWorkflow):
                 agent.run(
                     prompt,
                     model=model,
-                    capabilities=team_skills(prepared.config.skills_dir, skills),
+                    capabilities=team_skills(LOADED_SKILLS, skills),
                     workspace=WorkspaceRef(provider="local", id=prepared.checkout),
                     usage=usage,
                     usage_limits=UsageLimits(cost_limit=left, request_limit=requests),
