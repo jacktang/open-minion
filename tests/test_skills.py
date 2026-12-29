@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from minion.agents.roles import SEVERITIES
 from minion.factory import config, team
 from minion.schema import MINION_SKILLS, ROLES
 from minion.scm import checkout
@@ -97,6 +98,19 @@ def test_local_team_and_default_skills_reach_the_agent(tmp_path, monkeypatch):
         record = json.loads(row["payload"])["skills"]
         assert record["agents"]["code"] == ["minion:small-change", "team:code-style", "add"]
         assert record["team"].startswith(".minion/team@")
+
+    run(fake, check)
+
+
+def test_severity_meanings_do_not_depend_on_a_skill(tmp_path, monkeypatch):
+    agents = "agents:\n  review: {enabled: true, without: ['minion:code-review']}\n"
+    fake = make_repo(tmp_path, monkeypatch, config=CONFIG + agents)
+    scripted.seen.clear()
+
+    def check(task, made, show):
+        reviews = [i for i, _ in scripted.seen if "Review the diff" in i]
+        assert reviews and all(SEVERITIES.strip() in i for i in reviews)
+        assert not any("minion-code-review" in i for i in reviews)
 
     run(fake, check)
 

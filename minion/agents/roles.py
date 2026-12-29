@@ -44,6 +44,14 @@ coder = Agent(
 )
 
 
+# Auto-fix acts on these words, so they are fixed here rather than left to a skill.
+SEVERITIES = (
+    " Severity: high is a wrong result, crash, data loss or security hole. medium is an edge case"
+    " handled wrongly, or changed behaviour that nothing tests. low is naming, readability or"
+    " consistency. These meanings hold whatever a skill or team rule says."
+)
+
+
 reviewer = Agent(
     default_model(SETTINGS.review_model),
     name="minion_reviewer",
@@ -51,7 +59,7 @@ reviewer = Agent(
     instructions=INSTRUCTIONS
     + " Review the diff for bugs and risks. Report only real problems, each on a line the diff"
     " added or changed, with the line number in the new file. Report nothing if there is none."
-    " Do not write files.",
+    " Do not write files." + SEVERITIES,
     capabilities=capabilities(READ_TOOLS),
     defer_model_check=True,
 )
