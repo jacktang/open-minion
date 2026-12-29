@@ -77,7 +77,7 @@ Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 SkillRef = Annotated[str, Field(pattern=r"^(team:|minion:)?[a-z0-9]+(-[a-z0-9]+)*$")]
 # Minion's own skill of each role, in `factory/builtin/`.
 MINION_SKILLS = {
-    "plan": "plan-a-change",
+    "plan": "plan-mode",
     "investigate": "investigate",
     "code": "small-change",
     "test": "write-tests",

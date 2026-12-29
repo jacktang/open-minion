@@ -100,7 +100,7 @@ Its role's Minion skills (when `defaults` is `true`), plus `agents.default.skill
 
 | Agent | Minion skill | Covers |
 |---|---|---|
-| plan | `minion:plan-a-change` | Files, risks and tests a plan must name |
+| plan | `minion:plan-mode` | Files, risks and tests a plan must name |
 | investigate | `minion:investigate` | Evidence for each finding |
 | code | `minion:small-change` | The smallest change that fixes the issue, with a test |
 | test | `minion:write-tests` | Behaviour and edge cases, not implementation |
