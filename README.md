@@ -173,17 +173,25 @@ limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}   # max_repairs: 0 to
 
 ### Team skills
 
-A skill is one Markdown file, `NAME.md` in `skills_dir`. An agent gets the skills its `skills` line names, and no others.
+Skills follow the [Agent Skills](https://agentskills.io/specification) layout and are loaded by Pydantic AI's `Skills` capability: one folder per skill in `skills_dir`, holding a `SKILL.md`.
+
+```text
+.minion/skills/
+  add-a-sensor/
+    SKILL.md
+    references/pins.md     # optional; the agent can read it
+```
 
 ```markdown
 ---
+name: add-a-sensor          # the folder's name: lowercase letters, digits and hyphens
 description: When adding a sensor
 ---
 # Adding a sensor
 1. ...
 ```
 
-The agent is given each skill's path and description (or first line) and reads the file when it applies. A named skill that is missing blocks the task. Agents cannot edit skills.
+To install a skill, copy its folder into `skills_dir`, name it in an agent's `skills`, and merge. An agent is offered the skills its `skills` line names, and no others: it sees each name and description, and loads the instructions when they apply. A named skill that is missing or has no `description` blocks the task. Agents cannot edit skills, and cannot run a skill's scripts, having no shell.
 
 ```bash
 minion findings TASK_ID          # what the review found

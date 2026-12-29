@@ -12,6 +12,7 @@ from pydantic_ai.capabilities import AbstractCapability, ResolveModelId
 from pydantic_ai.workspaces import LocalWorkspaceBackend
 from pydantic_ai_harness.compaction import ClearToolResults
 from pydantic_ai_harness.file_system import FileSystem
+from pydantic_ai_harness.skills import Skills
 from pydantic_ai_harness.temporal import TemporalDurability
 from temporalio.common import RetryPolicy
 from temporalio.workflow import ActivityConfig
@@ -52,6 +53,14 @@ class TaskCheckout(AbstractCapability):
         if Path(self.base).resolve() not in Path(ref.id).resolve().parents:
             return None
         return LocalWorkspaceBackend(ref.id)
+
+
+def team_skills(directory: str, names: list[str]) -> list[AbstractCapability]:
+    """The `name/SKILL.md` skills one agent run may load, read from its checkout.
+
+    The files are those of the base commit: no agent can write under `.minion/`.
+    """
+    return [Skills(directory, include=names, missing_directories="error")] if names else []
 
 
 def capabilities(tools: list[str]):

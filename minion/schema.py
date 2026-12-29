@@ -65,6 +65,8 @@ def _inside_minion(path: str) -> str:
 RepoPath = Annotated[str, AfterValidator(_inside_repo)]
 MinionPath = Annotated[str, AfterValidator(_inside_minion)]
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+# As https://agentskills.io/specification has it.
+SkillName = Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)]
 
 
 class Price(Strict):
@@ -86,7 +88,7 @@ class ModelDef(Strict):
 
 class Agent(Strict):
     model: str | None = None  # a name in `models`
-    skills: list[Name] = []
+    skills: list[SkillName] = []
 
 
 class TestAgent(Agent):
@@ -161,7 +163,6 @@ class Prepared(BaseModel):
     checkout: str
     config: RepoConfig
     rules: str = ""
-    skills: dict[str, str] = {}  # name: what it is for
 
 
 class AddressInput(TaskInput):

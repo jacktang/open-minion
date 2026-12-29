@@ -1,4 +1,5 @@
 ---
+name: change-a-temporal-activity
 description: When adding or changing a Temporal activity or workflow step
 ---
 # Changing a Temporal activity or workflow step

@@ -81,9 +81,18 @@ def test_commit_refuses_protected_paths(tmp_path, path):
     assert checkout.head(tmp_path) == base
 
 
-def test_skill_summary():
-    assert team.skill_summary("# Add a sensor\n\nSteps") == "Add a sensor"
-    front = "---\nname: x\ndescription: 'When adding a sensor'\n---\n# Title"
-    assert team.skill_summary(front) == "When adding a sensor"
-    assert team.skill_summary("---\nname: x\n---\n\n# Title") == "Title"
-    assert team.skill_summary("") == ""
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("---\nname: add\ndescription: When adding\n---\n# Add", None),
+        ("---\ndescription: When adding\n---\n", None),
+        ("# Add", "front matter"),
+        ("---\nname: add\n# Add", "broken"),
+        ("---\nname: add\n---\n", "description"),
+        ("---\nname: other\ndescription: d\n---\n", "`name` must be add"),
+        ("---\ndescription: d\ndisable-model-invocation: true\n---\n", "no agent"),
+    ],
+)
+def test_skill_problem(text, problem):
+    found = team.skill_problem("add", text)
+    assert found is None if problem is None else problem in found

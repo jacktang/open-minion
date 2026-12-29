@@ -15,7 +15,7 @@ with workflow.unsafe.imports_passed_through():
     from pydantic_ai.usage import RunUsage
     from pydantic_ai.workspaces import WorkspaceRef
 
-    from ...agents import SETTINGS, coder
+    from ...agents import SETTINGS, coder, team_skills
     from ...factory import model_rules
     from ...schema import Commit, Plan, Prepared, ReviewFinding, Role, TaskInput, VerifyResult
     from ...scm import pr_text
@@ -184,10 +184,6 @@ class Steps(PydanticAIWorkflow):
         name = prepared.config.model_name(role)
         model = model_rules.encode(prepared.config.models[name]) if name else None
         skills = getattr(prepared.config.agents, role).skills
-        if skills:
-            folder = prepared.config.skills_dir
-            listed = "\n".join(f"{folder}/{s}.md: {prepared.skills[s]}" for s in skills)
-            prompt += f"\n\nTeam skills. Read a file when it applies:\n{listed}"
         left = Decimal(str(limits.max_cost_usd)) - self.cost
         seconds = (self.deadline - workflow.now()).total_seconds()
         if left <= 0:
@@ -204,6 +200,7 @@ class Steps(PydanticAIWorkflow):
                 agent.run(
                     prompt,
                     model=model,
+                    capabilities=team_skills(prepared.config.skills_dir, skills),
                     workspace=WorkspaceRef(provider="local", id=prepared.checkout),
                     usage=usage,
                     usage_limits=UsageLimits(cost_limit=left, request_limit=requests),
