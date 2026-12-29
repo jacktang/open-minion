@@ -122,6 +122,8 @@ The configured CI/CD provider (section 7) still decides pass or fail. "Verify" m
 
 [Agent Skills](https://agentskills.io/specification) folders, `NAME/SKILL.md`, in `skills_dir` (default `.minion/skills/`). Each agent run gets Pydantic AI's `Skills` capability limited to the names on its `skills` line: the model sees names and descriptions and loads a skill when it applies. The worker checks each `SKILL.md` before any work, because the library only warns about a bad one. No new tool or loader. `.minion/` is already read-only to agents.
 
+Skills from Minion and from a team, and the full config, are designed in [Factory config design](CONFIG_DESIGN.md).
+
 ## 7. CI/CD providers
 
 A repository chooses **one** provider to verify Minion's commits. GitHub Actions stays the default, Cloudflare Workers Builds is the first alternative, and more can be added later. Code and pull requests stay on GitHub.
