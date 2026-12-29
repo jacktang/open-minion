@@ -1,6 +1,6 @@
 # Plan: verify with Cloudflare Workers Builds
 
-**Date:** 2026-12-30 · **Status:** Proposed
+**Date:** 2026-12-30 · **Status:** Steps 1 to 3 written against the documentation. Not run against a Cloudflare account (section 7)
 **Design:** [Stage 2, section 7](STAGE2_DESIGN.md#7-cicd-providers). This plan adds what has changed since, and the order of work.
 
 ## 1. Goal
@@ -102,3 +102,20 @@ The pilot repository is ESP32 firmware and cannot test this. A separate test Wor
 1. Is there a Cloudflare account with no production access for the test?
 2. May previews be switched off on the repositories Minion works on?
 3. Should steps 2 to 4 wait for the pilot's first results?
+
+## 7. What was built, and what is still unproven
+
+Steps 1 to 3 are in the code, with tests against a fake API. Two things differ from sections 3 and 4:
+
+- `cancel` still takes only the repository and branch. It cancels at every allowed Worker, which is safe because a branch belongs to one task, and it keeps tasks that were already running unaffected.
+- Setup checks do not confirm that the Worker is connected to this repository: the fields of `git_repository` are not documented. A wrong Worker finds no build and the task is blocked.
+
+Check these guesses with the probe's responses. All are in `minion/ci/cloudflare_builds.py`, marked `ASSUMED` where the code depends on them:
+
+| Guess | If wrong |
+|---|---|
+| A finished build's `build_outcome` is `success`, `fail` or `failure` | An unknown value counts as infrastructure: nothing passes by mistake, but failures are not repaired |
+| An unfinished build has no `build_outcome` | A running build could end the wait too early |
+| Logs are `{"lines": [[time, text]], "cursor", "truncated"}` | The repair sees the raw response instead |
+| Builds are listed newest first, with `page` and `per_page` | A build on a busy Worker may not be found |
+| Settings have `production_settings` and `previews_base_config` with `build_command` and `deploy_command` | Every task is blocked at setup |

@@ -30,11 +30,30 @@ class LocalChecks(Strict):
     steps: dict[str, str]
 
 
+DEFAULT_WORKFLOW = "minion-verify.yml"
+
+
 class VerifyConfig(Strict):
-    provider: Literal["github-actions"] = "github-actions"
-    workflow: str = Field(default="minion-verify.yml", pattern=r"^[\w.-]+\.ya?ml$")
-    required_steps: list[str] = Field(min_length=1)
+    provider: Literal["github-actions", "cloudflare-builds"] = "github-actions"
+    workflow: str = Field(default=DEFAULT_WORKFLOW, pattern=r"^[\w.-]+\.ya?ml$")
+    required_steps: list[str] = []  # steps of the workflow, and of `local`
+    worker: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
+    allow_previews: bool = False  # accept that Cloudflare deploys a Preview of agent code
     local: LocalChecks | None = None
+
+    # Checks must accept what `model_dump` gives: the config travels through Temporal.
+    @model_validator(mode="after")
+    def _fits_the_provider(self):
+        cloudflare = self.provider == "cloudflare-builds"
+        if cloudflare and not self.worker:
+            raise ValueError("cloudflare-builds needs `worker`")
+        if cloudflare and self.workflow != DEFAULT_WORKFLOW:
+            raise ValueError("`workflow` is for github-actions")
+        if not cloudflare and (self.worker or self.allow_previews):
+            raise ValueError("`worker` and `allow_previews` are for cloudflare-builds")
+        if not self.required_steps and (not cloudflare or self.local):
+            raise ValueError("`required_steps` must name at least one step")
+        return self
 
 
 class Limits(Strict):
@@ -307,7 +326,7 @@ class Check(BaseModel):
 
 class VerifyResult(BaseModel):
     state: Literal["pending", "passed", "failed", "infrastructure"]
-    run_id: int | None = None
+    run_id: int | str | None = None  # text for Cloudflare
     run_url: str | None = None
     checks: list[Check] = []
     log_tail: str = ""

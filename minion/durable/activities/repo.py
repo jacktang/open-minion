@@ -100,7 +100,7 @@ def cleanup(task: TaskInput, keep_branch: bool) -> None:
     if task.local:
         ci.provider("local", gh).cancel(task.repo, branch)
     if not keep_branch and (path / ".git").exists():
-        ci.provider("github-actions", gh).cancel(task.repo, branch)
+        ci.cancel(gh, task.repo, branch)
         checkout.delete_remote_branch(path, branch, gh.token(task.repo))
     # Only after the remote is clean: a retry needs the checkout.
     shutil.rmtree(path, ignore_errors=True)

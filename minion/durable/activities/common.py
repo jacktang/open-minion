@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 from temporalio.exceptions import ApplicationError
 
-from ... import settings
+from ... import ci, settings
 from ...factory import config
 from ...schema import RepoConfig, TaskInput, TeamRepo
 from ...scm import checkout
@@ -59,6 +59,7 @@ def blocking(fn):
         try:
             return fn(*args)
         except (
+            ci.CloudflareError,
             config.ConfigError,
             checkout.ForbiddenChange,
             checkout.NoChanges,

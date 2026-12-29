@@ -22,4 +22,7 @@ def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
 
 @activity.defn
 def cancel_checks(task: AddressInput, branch: str) -> None:
-    ci.provider("local" if task.local else "github-actions", github()).cancel(task.repo, branch)
+    if task.local:
+        ci.provider("local", github()).cancel(task.repo, branch)
+    else:
+        ci.cancel(github(), task.repo, branch)

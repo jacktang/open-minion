@@ -1,6 +1,6 @@
 # Factory config design
 
-Status: built, except `verify.provider: cloudflare-builds`. Not yet tried with a real model or a real team repository on GitHub.
+Status: built. `verify.provider: cloudflare-builds` has not been run against a Cloudflare account. Not yet tried with a real model or a real team repository on GitHub.
 
 ## 1. One config file
 
@@ -74,7 +74,7 @@ Only `version` and `verify` are required.
 | `agents.test.enabled`, `.paths` | `false`, common test paths | The test agent and the only files it may change |
 | `agents.review.enabled`, `.fix` | `false`, `[high, medium]` | The review agent and which findings get fixed |
 | `agents.review.rules_dir` | `.minion/review` | Project review rules |
-| `verify.provider` | `github-actions` | `github-actions`; `cloudflare-builds` is designed, not built |
+| `verify.provider` | `github-actions` | `github-actions` or `cloudflare-builds` |
 | `verify.workflow` | `minion-verify.yml` | GitHub Actions workflow |
 | `verify.required_steps` | | Steps that must pass |
 | `verify.local` | none | `{image, steps}` for `minion run --local` |
