@@ -1,11 +1,11 @@
 # Open Minion: MVP Design
 
-**Version:** 0.3 · **Date:** 2026-12-27 · **Status:** Proposed
+**Version:** 0.4 · **Date:** 2026-12-29 · **Status:** Proposed
 **Requirements:** [PRD](minion-prd.md)
 
 ## 1. Scope
 
-One team, one Python repository. A developer submits a GitHub Issue from the CLI and gets back a draft pull request with check results, or a clear reason why not.
+One team, one repository. The design was written for a Python repository; the test repository is now [open-minion-demo](https://github.com/jacktang/open-minion-demo), ESP32 firmware. A developer submits a GitHub Issue from the CLI and gets back a draft pull request with check results, or a clear reason why not.
 
 Outside the MVP: web UI, REST API, multiple repositories, multiple tenants, review-comment fixes, results from other CI workflows, and merge or deploy.
 
@@ -21,6 +21,27 @@ Outside the MVP: web UI, REST API, multiple repositories, multiple tenants, revi
 | Task records | DuckDB 2.0 |
 | Telemetry | Logfire |
 | Delivery | GitHub App |
+| Model while developing | DeepSeek `deepseek-flash`, chosen for cost (§2.1) |
+| Test repository | [open-minion-demo](https://github.com/jacktang/open-minion-demo) |
+
+### 2.1 Model while developing
+
+DeepSeek is used for development and the pilot. It is a choice for this stage, not a limit: a repository names its models in `factory.yaml`, and Anthropic and OpenAI models work the same way.
+
+```yaml
+models:
+  flash:
+    api: openai
+    model: deepseek-flash
+    base_url: https://api.deepseek.com
+    key_env: DEEPSEEK_API_KEY     # the key is in the worker's .env only
+agents:
+  default: {model: flash}
+```
+
+- No `price` is needed for the cost limit. The installed price data knows `deepseek-flash`, at $0.30 input and $1.20 output per million tokens. Those are DeepSeek's [peak rates](https://api-docs.deepseek.com/quick_start/pricing/) for uncached input; off-peak is half, so reported cost can only be higher than the bill.
+- Issue text and source code are sent to DeepSeek. The test repository is public. Decide again before pointing Minion at private code.
+- Results measured on this model say nothing about another. Record the model with every pilot result.
 
 ## 3. Architecture
 
@@ -351,7 +372,7 @@ Test in the prototype: how long one push-to-result cycle takes, and whether two 
 
 ## 13. Open questions
 
-1. Which repository is the pilot?
+1. ~~Which repository is the pilot?~~ Decided 2026-12-29: open-minion-demo.
 2. What merge rate counts as success? Proposed starting point: 50%.
 3. Temporal Cloud or self-hosted? Local development uses `temporal server start-dev`.
-4. Which model provider is approved?
+4. ~~Which model provider is approved?~~ Decided 2026-12-29: DeepSeek while developing (§2.1).
