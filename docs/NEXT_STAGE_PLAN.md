@@ -79,8 +79,8 @@ In this order. Each item is one pull request, except 3, which is work you run.
 | # | Item | Done when |
 |---|---|---|
 | 1 | **Fit the built-in skills** (§3) | No built-in skill asks for something its agent cannot do |
-| 2 | **First real runs.** One issue with review and test enabled, on a real model, with a price set. One run with a team repository | A draft PR with findings; the log shows each skill loaded; problems are filed |
-| 3 | **Pilot.** 20 or more real issues on one repository | The table in §5 is filled in |
+| 2 | **First real runs.** Enable review and test in the demo repository and run one issue on `deepseek-flash`. One run with a team repository | A draft PR with findings; the log shows each skill loaded; problems are filed |
+| 3 | **Pilot.** 20 or more issues on open-minion-demo | The table in §5 is filled in |
 | 4 | **Complete the measures.** Stop reason by category, human commits, time to merge, reverts | `minion stats` reports all five measures of the roadmap |
 | 5 | **Check before the push.** Run `verify.local` steps before pushing, repair, then confirm once in CI. Optional per repository | Fewer CI runs per task than the pilot's baseline |
 | 6 | **Repair after the PR opens.** A command that reads a failed check on a Minion PR and repairs it | A broken check on an open PR is repaired or reported, without overwriting a person's commits |
@@ -105,9 +105,22 @@ The 14-day rule means the result comes at least two weeks after the last pilot P
 
 The web UI, Cloudflare Workers Builds, team budgets, maintenance and on-call agents, a sandbox and self-improvement loops. Pick the next of these from the pilot's stop reasons.
 
-## 7. Decisions needed
+## 7. Decisions
 
-1. Which repository and which kinds of issue are in the pilot?
-2. Which model for the pilot? Keep the key in the worker's `.env`.
-3. Should checks before the push (item 5) be on by default?
-4. Do you still want Workers Builds soon? It is left out here.
+**Made on 2026-12-29**
+
+- The test and pilot repository is [open-minion-demo](https://github.com/jacktang/open-minion-demo).
+- DeepSeek `deepseek-flash` is the model while developing, for cost ([Design §2.1](DESIGN.md#21-model-while-developing)).
+
+**What the demo repository means for the plan**
+
+- Review and test are turned off in its `factory.yaml`; item 2 turns them on.
+- It has one open issue. The pilot needs at least 20, which someone has to write.
+- It is a very small firmware project. 20 distinct, realistic issues may be hard, and the merge rate will say little about larger or non-firmware code. A second repository would be needed before making that claim.
+- It has no `verify.local` steps, so item 5 needs them added. The simulator step may not run in a container without network, which would leave only format and unit checks before the push.
+
+**Still needed**
+
+1. Who writes the pilot issues, and what mix (bug, feature, cleanup)?
+2. Should checks before the push (item 5) be on by default?
+3. Do you still want Workers Builds soon? It is left out here.
