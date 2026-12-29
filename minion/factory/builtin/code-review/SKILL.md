@@ -37,6 +37,23 @@ The diff is in your prompt. Your job is to report actionable findings on it.
 - Are there established abstractions it should use but doesn't?
 - Excessive nesting that could be flattened with early returns or extraction
 
+**The issue** - Does the change do what was asked?
+- A requirement that is missing or only half done
+- Behaviour nobody asked for (scope creep)
+- Something that looks implemented but is implemented wrongly
+- Quote the line of the issue. A finding is kept only on a changed line, so put a missing requirement on the changed line where it belongs.
+
+**Code smells** - Judgement calls, never hard rules. A convention of the repository wins over them.
+- A name that does not say what the thing does or holds: rename it
+- The same logic in more than one place in the change: extract it
+- A method that mostly uses another object's data: move it there
+- The same few values passed around together: make them one type
+- A string or number standing in for a domain concept: give it a type
+- The same switch or if chain repeated: replace it with one shared map or with polymorphism
+- One logical change that needs edits in many files, or one file changed for unrelated reasons: regroup
+- Abstraction, parameters or hooks for a need the issue does not have: remove them
+- Long call chains such as `a.b().c().d()`, or a class that only passes calls on: simplify
+
 **Performance** - Only flag if obviously problematic.
 - O(n²) on unbounded data, N+1 queries, blocking I/O on hot paths
 
