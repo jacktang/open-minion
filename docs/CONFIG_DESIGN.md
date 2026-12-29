@@ -104,7 +104,7 @@ Its role's Minion skills (when `defaults` is `true`), plus `agents.default.skill
 | investigate | `minion:investigate` | Evidence for each finding |
 | code | `minion:small-change` | The smallest change that fixes the issue, with a test |
 | test | `minion:write-tests` | Behaviour and edge cases, not implementation |
-| review | `minion:code-review` | What makes a finding high, medium or low |
+| review | `minion:code-review` | Bugs, security, the issue and code smells |
 
 ### 4.3 Names the model sees
 
