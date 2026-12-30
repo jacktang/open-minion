@@ -24,11 +24,12 @@ class Strict(BaseModel):
 Severity = Literal["high", "medium", "low"]
 
 
-class LocalChecks(Strict):
-    """How to run the required steps in Docker on the worker, for `--local`."""
+class InnerConfig(Strict):
+    """The inner loop: checks run in Docker on the worker before the first push."""
 
     image: str = Field(pattern=r"^[\w][\w./:@-]*$")
-    steps: dict[str, str]
+    steps: dict[str, str] = Field(min_length=1)
+    auto_fix_rounds: int = Field(default=2, ge=0, le=5)
 
 
 DEFAULT_WORKFLOW = "minion-verify.yml"
@@ -37,10 +38,9 @@ DEFAULT_WORKFLOW = "minion-verify.yml"
 class VerifyConfig(Strict):
     provider: Literal["github-actions", "cloudflare-builds"] = "github-actions"
     workflow: str = Field(default=DEFAULT_WORKFLOW, pattern=r"^[\w.-]+\.ya?ml$")
-    required_steps: list[str] = []  # steps of the workflow, and of `local`
+    required_steps: list[str] = []  # steps of the workflow
     worker: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
     allow_previews: bool = False  # accept that Cloudflare deploys a Preview of agent code
-    local: LocalChecks | None = None
 
     # Checks must accept what `model_dump` gives: the config travels through Temporal.
     @model_validator(mode="after")
@@ -52,7 +52,7 @@ class VerifyConfig(Strict):
             raise ValueError("`workflow` is for github-actions")
         if not cloudflare and (self.worker or self.allow_previews):
             raise ValueError("`worker` and `allow_previews` are for cloudflare-builds")
-        if not self.required_steps and (not cloudflare or self.local):
+        if not self.required_steps and not cloudflare:
             raise ValueError("`required_steps` must name at least one step")
         return self
 
@@ -184,14 +184,15 @@ class Agents(Strict):
 
 
 class RepoConfig(Strict):
-    version: Literal[1]
+    version: Literal[1, 2]
     defaults: bool = True  # give each agent Minion's skill for its role
     team: MinionPath | TeamRepo = ".minion/team"
     skills_dir: MinionPath = ".minion/skills"
     instructions: RepoPath = "AGENTS.md"
     models: dict[Name, ModelDef] = {}
     agents: Agents = Agents()
-    verify: VerifyConfig
+    inner: InnerConfig
+    verify: VerifyConfig  # the pr loop's checks
     limits: Limits = Limits()
 
     @model_validator(mode="after")

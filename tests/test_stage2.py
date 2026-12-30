@@ -1,6 +1,5 @@
 """The review loop and the test role, on the whole workflow."""
 
-import os
 import sys
 
 import pytest
@@ -104,13 +103,7 @@ def test_tester_cannot_change_source(tmp_path, monkeypatch):
 
 
 def test_local_checks_replace_ci(tmp_path, monkeypatch):
-    from .test_localrun import FAKE
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "docker").write_text(FAKE)
-    (bin_dir / "docker").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     pytest_command = f"{sys.executable} -m pytest -q -p no:cacheprovider"
     local = (
         "version: 1\nverify:\n  required_steps: [unit]\n  local:\n    image: img\n"

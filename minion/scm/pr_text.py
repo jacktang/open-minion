@@ -49,7 +49,7 @@ def body(
     lines += [f"| {c.step} | {c.status} |" for c in result.checks]
     lines += ["", f"Run: {result.run_url}", f"Commit: {made.sha}", ""]
     if notes:
-        lines += ["## Review and tests", ""] + [f"- {quiet(n)}" for n in notes] + [""]
+        lines += ["## Notes", ""] + [f"- {quiet(n)}" for n in notes] + [""]
     lines += ["## Risks", ""]
     lines += [f"- {quiet(r)}" for r in (change.risks or plan.risks)] or ["- None reported"]
     lines += ["", f"Task `{task.task_id}` by Open Minion. A person must review before merging."]

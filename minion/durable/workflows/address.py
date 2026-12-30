@@ -89,7 +89,9 @@ class AddressWorkflow(Steps):
     ) -> tuple[str, str]:
         message = f"Address review comments\n\nRefs #{task.issue}"
         head = prepared.base_sha
-        made = await self._git(act.commit_and_push, task, prepared, message, None, None, True, head)
+        made = await self._git(
+            act.commit_and_push, task, prepared, message, None, None, True, head, True
+        )
         if not made.step:
             await self._git(act.reply, task, found.comments, f"No change. {self.change.summary}")
             return "COMPLETED", "replied without a change"

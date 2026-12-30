@@ -23,22 +23,19 @@ async def auto_fix(
     made: Commit,
     request: str,
     check: Callable[[str], Awaitable[VerifyResult]],
+    spend: Callable[[], bool],
     frozen: list[str] | None = None,
-) -> VerifyResult | None:
-    """Returns None once a commit passes, or else the last failure.
+    push: bool = True,
+) -> tuple[Commit, VerifyResult]:
+    """Returns the last commit and its result.
 
-    The rounds are counted over the whole task, against `limits.auto_fix_rounds`.
+    Stops when the check passes, or when `spend` has no round left to give.
     """
     while True:
         run.attempt += 1
-        await run._enter("VERIFYING")
         result = await check(made.sha)
-        if result.state == "passed":
-            run.made, run.result = made, result
-            return None
-        if run.auto_fix_rounds >= prepared.config.limits.auto_fix_rounds:
-            return result
-        run.auto_fix_rounds += 1
+        if result.state == "passed" or not spend():
+            return made, result
         await run._enter("AUTO_FIXING")
         prompt = (
             f"{request}\n\nYour change is in the checkout but checks failed. Fix it."
@@ -47,5 +44,7 @@ async def auto_fix(
         if frozen:
             prompt += f"\nDo not edit these test files: {', '.join(frozen)}"
         run.change = await run._agent("code", coder, prompt, prepared)
-        made = await run._commit(task, prepared, pr_text.title(run.change), made.sha, frozen=frozen)
+        made = await run._commit(
+            task, prepared, pr_text.title(run.change), made.sha, frozen=frozen, push=push
+        )
         run.flagged.update(made.flagged)

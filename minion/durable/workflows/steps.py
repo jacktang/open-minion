@@ -55,7 +55,7 @@ class Steps(PydanticAIWorkflow):
         # What the loops start from.
         self.issue_text = ""
         self.request = ""  # the issue with its approved plan
-        self.pushed: Commit | None = None  # the coding agent's first commit
+        self.coded: Commit | None = None  # the coding agent's commit, pushed by the inner loop
         self.auto_fix_rounds = 0
         self.attempt = 0
         self.notes: list[str] = []
@@ -105,12 +105,14 @@ class Steps(PydanticAIWorkflow):
         previous: str,
         only=None,
         frozen=None,
+        push: bool = True,
     ) -> Commit:
         message = f"{title}\n\nRefs #{task.issue}"
         made = await self._git(
-            act.commit_and_push, task, prepared, message, only, frozen, False, previous
+            act.commit_and_push, task, prepared, message, only, frozen, False, previous, push
         )
-        await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
+        if push:
+            await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         return made
 
     async def _optional(self, name: str, task: TaskInput, prepared: Prepared, work) -> str:
@@ -219,6 +221,17 @@ class Steps(PydanticAIWorkflow):
         return await workflow.execute_activity(
             act.poll_checks,
             args=[task, prepared, sha],
+            start_to_close_timeout=timedelta(hours=2),
+            heartbeat_timeout=timedelta(seconds=60),
+            retry_policy=RETRY,
+            cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+        )
+
+    async def _inner_checks(self, prepared: Prepared, sha: str) -> VerifyResult:
+        # Containers run inside the activity. Heartbeats let a cancel or a dead worker show.
+        return await workflow.execute_activity(
+            act.run_inner_checks,
+            args=[prepared, sha],
             start_to_close_timeout=timedelta(hours=2),
             heartbeat_timeout=timedelta(seconds=60),
             retry_policy=RETRY,

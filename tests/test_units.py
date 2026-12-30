@@ -26,6 +26,9 @@ def repo(tmp_path):
     return tmp_path, checkout.git(tmp_path, "rev-parse", "HEAD").strip()
 
 
+INNER = "local: {image: i, steps: {unit: 'true'}}"
+
+
 def test_commit_includes_new_files_and_flags_tests(repo):
     path, base = repo
     (path / "test_a.py").write_text("def test_a():\n    pass\n")
@@ -69,9 +72,9 @@ def test_evaluate(steps, expected):
 
 def test_config_rejects_unknown_keys_and_empty_steps():
     with pytest.raises(config.ConfigError):
-        config.parse("version: 1\nverify: {required_steps: []}")
+        config.parse(f"version: 1\nverify: {{required_steps: [], {INNER}}}")
     with pytest.raises(config.ConfigError):
-        config.parse("version: 1\nverify: {required_steps: [unit]}\nextra: 1")
+        config.parse(f"version: 1\nverify: {{required_steps: [unit], {INNER}}}\nextra: 1")
 
 
 def test_pr_text_cannot_mention_or_close():

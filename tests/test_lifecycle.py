@@ -29,7 +29,10 @@ TEMPORAL = os.environ.get("TEMPORAL_BIN") or shutil.which("temporal")
 pytestmark = pytest.mark.skipif(not TEMPORAL, reason="needs the temporal CLI (or TEMPORAL_BIN)")
 
 WORKFLOW = "name: minion-verify\non: push\n"
-CONFIG = "version: 1\nverify:\n  required_steps: [format, lint, unit]\n"
+CONFIG = (
+    "version: 1\nverify:\n  required_steps: [format, lint, unit]\n"
+    "  local: {image: img, steps: {format: 'true', lint: 'true', unit: 'true'}}\n"
+)
 
 
 def make_repo(tmp_path, monkeypatch, title="Add is wrong", config=CONFIG, extra=None) -> FakeGitHub:
@@ -118,6 +121,8 @@ def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
         types = [e["type"] for e in store().query(sql, [task.task_id])]
         assert {"CONFIG", "PUSHED", "PR_OPENED"} <= set(types)
         assert loop_events(task) == [
+            ("LOOP_STARTED", "inner"),
+            ("LOOP_ENDED", "inner", "passed", 0),
             ("LOOP_STARTED", "pr"),
             ("LOOP_ENDED", "pr", "passed", 1),
             ("LOOP_STARTED", "review"),
@@ -144,7 +149,10 @@ def test_a_blocked_loop_stops_the_engine(tmp_path, monkeypatch):
         outcome = await handle.result()
         assert outcome.state == "BLOCKED"
         assert outcome.reason.startswith("checks still fail after 0 auto-fix rounds")
-        assert loop_events(task) == [("LOOP_STARTED", "pr"), ("LOOP_ENDED", "pr", "blocked", 0)]
+        assert loop_events(task)[-2:] == [
+            ("LOOP_STARTED", "pr"),
+            ("LOOP_ENDED", "pr", "blocked", 0),
+        ]
         assert not fake.pulls and branches(fake) == ["main"]
 
     scenario(body)
