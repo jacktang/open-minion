@@ -20,12 +20,26 @@ async def until_green(
     request: str,
     frozen: list[str] | None = None,
 ) -> VerifyResult | None:
-    """`auto_fix` with CI as the check."""
+    """`auto_fix` with CI as the check. Returns the last failure, if any.
+
+    The rounds are counted over the whole task, against `limits.auto_fix_rounds`.
+    """
 
     async def ci(sha: str) -> VerifyResult:
+        await run._enter("VERIFYING")
         return await run._checks(task, prepared, sha, run.attempt)
 
-    return await auto_fix(run, task, prepared, made, request, ci, frozen)
+    def spend() -> bool:
+        if run.auto_fix_rounds >= prepared.config.limits.auto_fix_rounds:
+            return False
+        run.auto_fix_rounds += 1
+        return True
+
+    made, result = await auto_fix(run, task, prepared, made, request, ci, spend, frozen)
+    if result.state != "passed":
+        return result
+    run.made, run.result = made, result
+    return None
 
 
 class PullRequestLoop:
@@ -33,7 +47,7 @@ class PullRequestLoop:
 
     async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:
         before = run.auto_fix_rounds
-        failed = await until_green(run, task, prepared, run.pushed, run.request)
+        failed = await until_green(run, task, prepared, run.coded, run.request)
         if failed:
             return LoopResult(
                 outcome="blocked",

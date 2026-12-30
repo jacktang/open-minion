@@ -56,8 +56,9 @@ minion status TASK_ID
 
 - Plans first, with optional approval.
 - Edits code with file tools only; the worker never runs repository code.
+- Checks the change in Docker before the first push, and auto-fixes what fails (the inner loop).
 - Verifies each pushed commit with a GitHub Actions workflow that holds no secrets.
-- Makes at most two auto-fix rounds.
+- Makes at most two auto-fix rounds in each loop, by default.
 - Opens a **draft** pull request with the check results. It never merges.
 
 A web UI and multi-repository support come later.
@@ -83,12 +84,13 @@ A web UI and multi-repository support come later.
 
 ## Getting started
 
-Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git and the [Temporal CLI](https://docs.temporal.io/cli).
+Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git, the [Temporal CLI](https://docs.temporal.io/cli) and Docker on the worker.
 
 **Prepare the pilot repository** (commit to its default branch):
 
 1. Add `.minion/factory.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
-2. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
+2. Build the image the inner loop runs in, on the worker: here, `docker build -t open-minion-verify -f docker/verify.Dockerfile .`. It runs without network, so the image must hold every dependency. Minion never downloads an image: a task is blocked until the worker has it.
+3. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
 
 **Settings.** Copy the example file and fill in a model key and GitHub access:
 
@@ -169,6 +171,30 @@ verify:
 limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}   # auto_fix_rounds: 0 to 5
 ```
 
+**`verify.local` is required:** it is the inner loop. Its `steps` run in Docker on the worker before the first push, and failures are auto-fixed for up to `verify.local.auto_fix_rounds` rounds (default 2). The change is then pushed even if they still fail, and CI decides.
+
+### Version 2: loops
+
+`version: 2` replaces `verify` with `loops`, which says when each check runs and how often it auto-fixes. `agents` keeps saying who does the work. The review loop is required here, so `agents.review` takes only `model` and `skills`.
+
+```yaml
+version: 2
+loops:
+  inner:                      # required: before the first push, in Docker
+    image: my-verify
+    auto_fix_rounds: 2
+    steps:
+      unit: pytest -q -p no:cacheprovider
+  pr:                         # required: the result that counts
+    provider: github-actions
+    required_steps: [format, lint, unit]
+    auto_fix_rounds: 2
+  review:
+    fix: [high, medium]
+    rules_dir: .minion/review
+limits: {max_cost_usd: 5, max_minutes: 45}
+```
+
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`; `review` takes `enabled`, `fix` and `rules_dir` (team review rules, `.minion/review/*.md`). An agent with no model anywhere uses the worker's `MINION_MODEL`.
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
@@ -178,7 +204,7 @@ limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}   # auto_fix_roun
 Not yet run against a Cloudflare account; see [the plan](docs/CLOUDFLARE_BUILDS_PLAN.md#7-what-was-built-and-what-is-still-unproven).
 
 ```yaml
-verify:
+verify:                        # `loops.pr` in version 2
   provider: cloudflare-builds
   worker: my-worker
 ```

@@ -10,7 +10,7 @@ from ... import ci
 from ...factory import config, team
 from ...schema import Commit, Diff, Prepared, TaskInput
 from ...scm import checkout
-from .common import blocking, github, provider_name, repo_url, task_dir, team_fetcher
+from .common import blocking, github, repo_url, task_dir, team_fetcher
 
 DIFF_CHARS = 60_000
 
@@ -29,7 +29,12 @@ def prepare(task: TaskInput) -> Prepared:
     shutil.rmtree(path, ignore_errors=True)
     checkout.clone(repo_url(task.repo), path, base_sha, branch, gh.token(task.repo))
     repo_config = config.load(path, base_sha, default)
-    provider = ci.provider(provider_name(task, repo_config), gh)
+    if task.mode == "change" and (problem := ci.LocalDocker(repo_config.inner).problem()):
+        raise config.ConfigError(f"the inner loop cannot run: {problem}")
+    if task.local:
+        provider = ci.LocalDocker(repo_config.inner)
+    else:
+        provider = ci.provider(repo_config.verify.provider, gh)
     if problem := provider.preflight(path, base_sha, repo_config.verify):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
@@ -65,6 +70,7 @@ def commit_and_push(
     frozen: list[str] | None,
     allow_empty: bool,
     previous: str,
+    push: bool,
 ) -> Commit:
     path = Path(prepared.checkout)
     made = checkout.commit(path, prepared.base_sha, message, only, frozen, allow_empty, previous)
@@ -72,8 +78,16 @@ def commit_and_push(
     instructions = prepared.config.instructions
     if instructions in made.changed and instructions not in made.flagged:
         made.flagged = sorted([*made.flagged, instructions])
-    checkout.push(path, made.sha, prepared.branch, github().token(task.repo))
+    if push:
+        checkout.push(path, made.sha, prepared.branch, github().token(task.repo))
     return made
+
+
+@activity.defn
+@blocking
+def push_commit(task: TaskInput, prepared: Prepared, sha: str) -> None:
+    token = github().token(task.repo)
+    checkout.push(Path(prepared.checkout), sha, prepared.branch, token)
 
 
 @activity.defn
@@ -97,8 +111,7 @@ def cleanup(task: TaskInput, keep_branch: bool) -> None:
     path = task_dir(task.task_id)
     branch = f"minion/{task.task_id}"
     gh = github()
-    if task.local:
-        ci.provider("local", gh).cancel(task.repo, branch)
+    ci.LocalDocker().cancel(task.repo, branch)
     if not keep_branch and (path / ".git").exists():
         ci.cancel(gh, task.repo, branch)
         checkout.delete_remote_branch(path, branch, gh.token(task.repo))

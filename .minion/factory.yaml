@@ -26,7 +26,7 @@ verify:
   provider: github-actions        # github-actions; cloudflare-builds is not built yet
   workflow: minion-verify.yml
   required_steps: [format, lint, unit]
-  local:                          # used by `minion run --local`
+  local:                          # the inner loop, required; also `minion run --local`
     image: open-minion-verify     # docker/verify.Dockerfile
     steps:
       format: ruff format --no-cache --check .

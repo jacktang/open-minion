@@ -1,4 +1,4 @@
-"""The `local` provider: the required steps run in Docker on the worker.
+"""Runs steps in Docker on the worker: the inner loop, and the `local` provider.
 
 This runs agent-written code on your machine. The container gets no network, no environment
 variables, no Linux capabilities and only a copy of the commit's files.
@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from ..schema import Check, VerifyConfig, VerifyResult
+from ..schema import Check, InnerConfig, VerifyConfig, VerifyResult
 from ..scm import checkout
 
 STEP_SECONDS = 900
@@ -27,6 +27,9 @@ def command(image: str, source: str, branch: str, name: str, script: str) -> lis
         "docker",
         "run",
         "--rm",
+        # The repository names the image, so only one the worker already has may run.
+        "--pull",
+        "never",
         "--name",
         name,
         "--label",
@@ -68,34 +71,47 @@ def _docker(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
 
 
 class LocalDocker:
-    def __init__(self, beat: Callable[[], None] = lambda: None):
+    def __init__(self, inner: InnerConfig | None = None, beat: Callable[[], None] = lambda: None):
+        self.inner = inner  # needed to run anything, not to cancel
         self.beat = beat  # called while a step runs, so that a cancel can reach it
 
-    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
-        if not config.local:
-            return "verify.local is not set in .minion/factory.yaml"
-        if missing := [s for s in config.required_steps if s not in config.local.steps]:
-            return f"verify.local.steps lacks {', '.join(missing)}"
+    def problem(self) -> str | None:
+        """Why the steps cannot run on this worker, or None."""
         if not shutil.which("docker"):
             return "docker is not installed on the worker"
         if _docker("info").returncode:
             return "the Docker daemon is not running"
+        if self.inner and _docker("image", "inspect", self.inner.image).returncode:
+            return f"the image {self.inner.image} is not on the worker; build or pull it there"
         return None
+
+    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+        assert self.inner
+        if not config.required_steps:
+            return "`--local` needs `required_steps`"
+        if missing := [s for s in config.required_steps if s not in self.inner.steps]:
+            return f"the inner loop's steps lack {', '.join(missing)}"
+        return self.problem()
 
     def poll(
         self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
     ) -> VerifyResult:
-        assert config.local  # `preflight` checked it
-        self.cancel(repo, branch)  # a worker that died may have left one running
+        assert self.inner  # `preflight` checked it
+        steps = {name: self.inner.steps[name] for name in config.required_steps}
+        return self.run(path, sha, branch, steps)
+
+    def run(self, path: Path, sha: str, branch: str, steps: dict[str, str]) -> VerifyResult:
+        """Runs each step on the files of `sha`."""
+        assert self.inner
+        self.cancel("", branch)  # a worker that died may have left one running
         checks, logs = [], []
-        for step in config.required_steps:
-            script = config.local.steps[step]
+        for step, script in steps.items():
             # A fresh copy each time, so one step cannot change what the next one checks.
             with tempfile.TemporaryDirectory(prefix="minion-verify-") as work:
                 source = Path(work) / "src"
                 checkout.export(path, sha, source)
                 _open_up(source)
-                code, output = self._step(config.local.image, source, branch, script)
+                code, output = self._step(self.inner.image, source, branch, script)
             if code == 125:  # Docker itself failed, for example a missing image
                 return VerifyResult(state="infrastructure", log_tail=output[-2000:])
             checks.append(Check(step=step, status="PASS" if code == 0 else "FAIL"))
@@ -105,7 +121,7 @@ class LocalDocker:
         return VerifyResult(
             state=state,
             checks=checks,
-            run_url=f"local Docker, image {config.local.image}",
+            run_url=f"local Docker, image {self.inner.image}",
             log_tail="\n".join(logs)[-LOG_TAIL_CHARS:],
         )
 

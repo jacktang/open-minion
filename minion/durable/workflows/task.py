@@ -122,8 +122,8 @@ class TaskWorkflow(Steps):
         self.request = f"{issue_text}\n\nApproved plan:\n{plan_text}"
         await self._enter("EXECUTING")
         self.change = await self._agent("code", coder, self.request, prepared)
-        self.pushed = await self._commit(
-            task, prepared, pr_text.title(self.change), prepared.base_sha
+        self.coded = await self._commit(
+            task, prepared, pr_text.title(self.change), prepared.base_sha, push=False
         )
         result = await LoopEngine().run(self, task, prepared)
         if result.outcome == "blocked":

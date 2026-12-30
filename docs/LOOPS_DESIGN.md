@@ -1,6 +1,6 @@
 # Design: loops
 
-**Date:** 2026-12-30 · **Status:** Step 1 built (`LoopEngine` with the pr and review loops); the rest proposed
+**Date:** 2026-12-30 · **Status:** The inner, pr and review loops and version 2 of `factory.yaml` are built (inner with Docker only); the rest proposed
 **Related:** [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
@@ -154,16 +154,25 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 | # | Step | Changes behaviour |
 |---|---|---|
 | 1 | **Built.** `LoopEngine`, with today's loops moved into `loops/` and `auto_fix.py` | No, apart from `LOOP_STARTED` and `LOOP_ENDED` in the audit log |
-| 2 | `factory.yaml` version 2 with `loops`; review becomes required | Yes |
+| 2 | **Built.** `factory.yaml` version 2 with `loops`; review is required in version 2 | Yes |
 | 3 | Jenkins as a `pr` provider | Adds a provider |
-| 4 | `inner` loop with Docker, then E2B | Yes |
+| 4 | **Built with Docker**; E2B is not. `inner` loop | Yes |
 | 5 | `pr` loop auto-fixes a check that fails after the PR is open | Yes |
 | 6 | `approval` and `merge`, done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
 Step 1 is checked by the existing tests. Histories recorded before the move also replayed on the new code; they were removed afterwards, as no tasks were running.
 
-As built, the engine runs `pr` and `review` only, the test agent's step runs inside the pr loop, and a loop that is turned off ends as `skipped`. The other loops are added with their steps.
+As built:
+
+- The engine runs `inner`, `pr` and `review`. The other loops are added with their steps.
+- The test agent's step runs inside the pr loop, and a loop that is turned off ends as `skipped`.
+- The inner loop covers the coding agent's first change. Later fixes (after CI fails, after review, added tests, `minion address`) are pushed directly.
+- The base commit is checked only once a check fails, which saves a run. If it fails too, nothing is auto-fixed and the inner loop ends as `skipped`.
+- Version 1 files keep their meaning: `verify.local` is the inner loop and is required, and review stays optional.
+- `loops` takes `inner`, `pr` and `review`. `approval`, `merge`, `beta` and `experiment` are rejected until built.
+- `template` is added with E2B. The runner is Docker, so there is no `MINION_RUNNER` yet.
+- `--local` stays until Jenkins replaces it.
 
 ## 6. Open points
 

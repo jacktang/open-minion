@@ -77,7 +77,7 @@ Only `version` and `verify` are required.
 | `verify.provider` | `github-actions` | `github-actions` or `cloudflare-builds` |
 | `verify.workflow` | `minion-verify.yml` | GitHub Actions workflow |
 | `verify.required_steps` | | Steps that must pass |
-| `verify.local` | none | `{image, steps}` for `minion run --local` |
+| `verify.local` | required | `{image, steps, auto_fix_rounds}`: the inner loop, also used by `minion run --local`. Version 2 says `loops.inner`; see [Loops](LOOPS_DESIGN.md) |
 | `limits.max_cost_usd`, `.max_minutes`, `.auto_fix_rounds` | `5`, `45`, `2` | Per task; auto-fix rounds 0 to 5. The old name `max_repairs` is still read |
 
 Roles are `plan`, `investigate`, `code`, `test` and `review`; `default` takes `model` and `skills`.

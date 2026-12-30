@@ -14,7 +14,8 @@ from .test_lifecycle import make_repo, store
 from .test_lifecycle import pytestmark as needs_temporal
 from .test_stage2 import run
 
-YAML = "version: 1\nverify: {provider: cloudflare-builds, worker: my-worker}\n"
+INNER = "local: {image: i, steps: {unit: 'true'}}"
+YAML = f"version: 1\nverify: {{provider: cloudflare-builds, worker: my-worker, {INNER}}}\n"
 VERIFY = config.parse(YAML).verify
 SETTINGS = {
     "production_settings": {"build_command": "bash .minion/ci.sh"},
@@ -170,7 +171,6 @@ def test_a_refused_request_does_not_show_the_account(monkeypatch):
         "{provider: cloudflare-builds}",
         "{provider: cloudflare-builds, worker: ../x}",
         "{provider: cloudflare-builds, worker: w, workflow: other.yml}",
-        "{provider: cloudflare-builds, worker: w, local: {image: i, steps: {}}}",
         "{required_steps: [unit], worker: w}",
         "{required_steps: [unit], allow_previews: true}",
         "{}",
@@ -178,7 +178,7 @@ def test_a_refused_request_does_not_show_the_account(monkeypatch):
 )
 def test_rejects(verify):
     with pytest.raises(config.ConfigError):
-        config.parse(f"version: 1\nverify: {verify}\n")
+        config.parse(f"version: 1\nverify: {verify[:-1]}, {INNER}}}\n")
 
 
 def test_the_config_survives_a_round_trip():
@@ -210,7 +210,9 @@ def test_a_task_is_verified_and_auto_fixed(tmp_path, monkeypatch):
         assert "a + b" in show("calc.py")
         assert "cloudflare-build | PASS" in made["body"]
         rows = store().query(
-            "SELECT status FROM checks WHERE task_id = ? ORDER BY attempt", [task.task_id]
+            "SELECT status FROM checks"
+            " WHERE task_id = ? AND step = 'cloudflare-build' ORDER BY attempt",
+            [task.task_id],
         )
         assert [r["status"] for r in rows] == ["PASS", "FAIL", "PASS"]
 
