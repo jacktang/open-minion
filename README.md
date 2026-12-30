@@ -24,7 +24,7 @@ You need git, Python 3.12+, [uv](https://docs.astral.sh/uv/), the [Temporal CLI]
 
 ```bash
 brew install git uv temporal
-brew install --cask docker        # then open Docker Desktop once
+brew install --cask docker-desktop # then open Docker Desktop once
 
 git clone https://github.com/jacktang/open-minion.git
 git clone https://github.com/jacktang/open-minion-demo.git
