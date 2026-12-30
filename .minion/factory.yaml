@@ -1,4 +1,4 @@
-version: 1
+version: 2
 defaults: true                    # each agent gets Minion's skill for its role
 # team: .minion/team              # default; or {repo: owner/name, ref: v1.0.0, path: .}
 skills_dir: .minion/skills        # must be under .minion/
@@ -20,20 +20,25 @@ agents:
   investigate: {skills: []}
   code:        {skills: [change-a-temporal-activity]}
   test:        {enabled: false, skills: []}
-  review:      {enabled: false, fix: [high, medium], skills: []}
+  review:      {skills: []}
 
-verify:
-  provider: github-actions        # github-actions; cloudflare-builds is not built yet
-  workflow: minion-verify.yml
-  required_steps: [format, lint, unit]
-  local:                          # the inner loop, required; also `minion run --local`
+# Every change goes through these, in this order. `agents` says who; `loops` says when.
+loops:
+  inner:                          # before the first push, in Docker; also `minion run --local`
     image: open-minion-verify     # docker/verify.Dockerfile
+    auto_fix_rounds: 2            # 0 to 5
     steps:
       format: ruff format --no-cache --check .
       lint: ruff check --no-cache .
       unit: pytest -q -p no:cacheprovider
+  pr:                             # CI on the pushed commit: the result that counts
+    provider: github-actions      # github-actions | cloudflare-builds
+    workflow: minion-verify.yml
+    required_steps: [format, lint, unit]
+    auto_fix_rounds: 2            # 0 to 5
+  review:                         # the review agent, on the passing commit
+    fix: [high, medium]           # [] reports only
 
 limits:
   max_cost_usd: 5
   max_minutes: 45
-  auto_fix_rounds: 2              # 0 to 5

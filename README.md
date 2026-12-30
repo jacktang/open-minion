@@ -136,7 +136,7 @@ Results and licence notes are in [the simulator plan](docs/FIRMWARE_SIM_PLAN.md)
 `.minion/factory.yaml` in the repository Minion works on sets its models, agents, checks and limits. It is read from the base commit, so merge a change to the default branch first. Unknown keys are rejected: upgrade the worker first, and finish or cancel open tasks before upgrading. A `.minion/config.yaml` is still read when there is no `factory.yaml`.
 
 ```yaml
-version: 1
+version: 2
 defaults: true                    # Minion's skill for each role
 team: .minion/team                # see Skills below
 skills_dir: .minion/skills        # must be under .minion/
@@ -154,48 +154,39 @@ models:                           # keys stay in the worker's .env
     key_env: ANTHROPIC_API_KEY
     # price: {input: 5, output: 25}  # USD per million tokens; replaces any known price
 
-agents:
+agents:                           # who does the work
   default:     {model: flash}     # used by an agent without `model`
   plan:        {skills: []}
   investigate: {skills: []}
   code:        {skills: [add-a-sensor]}
   test:        {enabled: false, skills: []}           # may only write test files (`paths`)
-  review:      {enabled: true, model: opus, fix: [high, medium], skills: []}   # fix: [] reports only
+  review:      {model: opus, skills: []}
 
-verify:
-  provider: github-actions        # github-actions | cloudflare-builds (see below)
-  workflow: minion-verify.yml
-  required_steps: [format, lint, unit]
-  local: {image: my-verify, steps: {format: "...", lint: "...", unit: "..."}}   # for --local
-
-limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}   # auto_fix_rounds: 0 to 5
-```
-
-**`verify.local` is required:** it is the inner loop. Its `steps` run in Docker on the worker before the first push, and failures are auto-fixed for up to `verify.local.auto_fix_rounds` rounds (default 2). The change is then pushed even if they still fail, and CI decides.
-
-### Version 2: loops
-
-`version: 2` replaces `verify` with `loops`, which says when each check runs and how often it auto-fixes. `agents` keeps saying who does the work. The review loop is required here, so `agents.review` takes only `model` and `skills`.
-
-```yaml
-version: 2
-loops:
-  inner:                      # required: before the first push, in Docker
+loops:                            # when each check runs, in this order
+  inner:                          # required: before the first push, in Docker on the worker
     image: my-verify
-    auto_fix_rounds: 2
+    auto_fix_rounds: 2            # 0 to 5
     steps:
-      unit: pytest -q -p no:cacheprovider
-  pr:                         # required: the result that counts
-    provider: github-actions
+      format: "..."
+      lint: "..."
+      unit: "..."
+  pr:                             # required: CI on the pushed commit, the result that counts
+    provider: github-actions      # github-actions | cloudflare-builds (see below)
+    workflow: minion-verify.yml
     required_steps: [format, lint, unit]
-    auto_fix_rounds: 2
-  review:
-    fix: [high, medium]
-    rules_dir: .minion/review
+    auto_fix_rounds: 2            # 0 to 5
+  review:                         # always runs
+    fix: [high, medium]           # fix: [] reports only
+    rules_dir: .minion/review     # team review rules, *.md
+
 limits: {max_cost_usd: 5, max_minutes: 45}
 ```
 
-`plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`; `review` takes `enabled`, `fix` and `rules_dir` (team review rules, `.minion/review/*.md`). An agent with no model anywhere uses the worker's `MINION_MODEL`.
+The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The change is then pushed even if checks still fail, and CI decides.
+
+**Version 1 files are still read.** They have `verify` in place of `loops.pr`, `verify.local` as the required inner loop, `limits.auto_fix_rounds` for the pr loop, and `agents.review.enabled`, so review is optional there.
+
+`plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`. `review` takes `model` and `skills`; its `fix` and `rules_dir` are in `loops.review`. An agent with no model anywhere uses the worker's `MINION_MODEL`.
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
 
@@ -204,9 +195,10 @@ limits: {max_cost_usd: 5, max_minutes: 45}
 Not yet run against a Cloudflare account; see [the plan](docs/CLOUDFLARE_BUILDS_PLAN.md#7-what-was-built-and-what-is-still-unproven).
 
 ```yaml
-verify:                        # `loops.pr` in version 2
-  provider: cloudflare-builds
-  worker: my-worker
+loops:
+  pr:
+    provider: cloudflare-builds
+    worker: my-worker
 ```
 
 In the repository, add `.minion/ci.sh` with the checks, which agents cannot edit:
@@ -218,7 +210,7 @@ npm ci
 npm test
 ```
 
-In the Worker's build settings, set both build commands to `bash .minion/ci.sh` and the preview command to `true`. Otherwise every branch is deployed, including code nobody has read. `verify.allow_previews: true` accepts that.
+In the Worker's build settings, set both build commands to `bash .minion/ci.sh` and the preview command to `true`. Otherwise every branch is deployed, including code nobody has read. `loops.pr.allow_previews: true` accepts that.
 
 On the worker, set `CLOUDFLARE_ACCOUNT_ID`, a user-owned `CLOUDFLARE_API_TOKEN` (Workers Builds Configuration: Edit, Workers Scripts: Read) and `MINION_CLOUDFLARE_WORKERS`.
 
@@ -238,7 +230,7 @@ team: .minion/team             # default, or {repo: your-org/team-factory, ref: 
 agents:
   default: {skills: [team:code-style]}            # every agent
   code:    {skills: [add-a-sensor]}
-  review:  {enabled: true, without: [minion:code-review], skills: [team:code-review]}
+  review:  {without: [minion:code-review], skills: [team:code-review]}
 ```
 
 A team folder holds `skills/` and `review/` (rules for the review agent), never config. A team repository must be listed in the worker's `.env`, such as `MINION_TEAM_REPOS=your-org/team-factory`, and `ref` is a tag or a full commit SHA.
