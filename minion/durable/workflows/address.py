@@ -5,6 +5,7 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, is_cancelled_exception
 
+from .loops.pr import until_green
 from .steps import Blocked, Steps, classify, context
 
 with workflow.unsafe.imports_passed_through():
@@ -94,7 +95,7 @@ class AddressWorkflow(Steps):
             return "COMPLETED", "replied without a change"
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         self.flagged.update(made.flagged)
-        failed = await self._until_green(task, prepared, made, request)
+        failed = await until_green(self, task, prepared, made, request)
         if failed:
             raise Blocked(
                 f"checks fail after the change, so the branch was put back: {failed.run_url}"
