@@ -161,7 +161,7 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 | 6 | `approval` and `merge`, done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
-Step 1 is checked by the existing tests and by replaying histories recorded before the move (`tests/histories/`).
+Step 1 is checked by the existing tests. Histories recorded before the move also replayed on the new code; they were removed afterwards, as no tasks were running.
 
 As built, the engine runs `pr` and `review` only, the test agent's step runs inside the pr loop, and a loop that is turned off ends as `skipped`. The other loops are added with their steps.
 
