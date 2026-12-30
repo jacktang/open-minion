@@ -1,7 +1,7 @@
 # Design: CI providers and the inner loop
 
 **Date:** 2026-12-30 · **Status:** Proposed, not built
-**Related:** [Config design](CONFIG_DESIGN.md) · [Cloudflare plan](CLOUDFLARE_BUILDS_PLAN.md) · [Next stage](NEXT_STAGE_PLAN.md)
+**Related:** [Loops](LOOPS_DESIGN.md), which proposes `loops:` in place of section 2's `ci` and `inner_loop` · [Config design](CONFIG_DESIGN.md) · [Cloudflare plan](CLOUDFLARE_BUILDS_PLAN.md) · [Next stage](NEXT_STAGE_PLAN.md)
 
 ## 1. Two loops
 
@@ -54,7 +54,7 @@ ci:                               # required: the result that counts
   # allow_previews: false         # cloudflare-builds only
 
 inner_loop:                       # optional: check and fix before the push
-  max_rounds: 2                   # repairs before pushing anyway, 0 to 5
+  auto_fix_rounds: 2              # before pushing anyway, 0 to 5
   image: open-minion-verify       # used by Docker
   template: open-minion-verify    # used by E2B
   steps:
@@ -65,7 +65,7 @@ inner_loop:                       # optional: check and fix before the push
 limits:
   max_cost_usd: 5
   max_minutes: 45
-  max_repairs: 2                  # repairs after CI fails, 0 to 5
+  auto_fix_rounds: 2              # after CI fails, 0 to 5
 ```
 
 | Key in `ci` | GitHub Actions | Cloudflare | Jenkins |
@@ -97,7 +97,7 @@ A runnable example of a local E2B sandbox is in [examples/e2b-local](../examples
 
 1. Before changing anything, run the steps on the base commit. If they fail, skip the inner loop for this task and say so.
 2. After the coding agent, run the steps on the new commit.
-3. On failure, give the coding agent the log and repeat, up to `max_rounds`.
+3. On failure, give the coding agent the log and repeat, up to `auto_fix_rounds`.
 4. Push in any case. CI decides.
 
 Each step gets a fresh sandbox holding only the commit's files: no tokens, no `.git`, no network. Dependencies must be in the image or template. Agents still have file tools only: they do not run commands themselves.
@@ -127,7 +127,7 @@ pipeline {
 | Log | The failed stage's node log |
 | Cancel | Stop the build, or remove it from the queue |
 
-Stage results `SUCCESS` and `FAILED` are documented. Anything else counts as not passed, and an aborted build is not repaired.
+Stage results `SUCCESS` and `FAILED` are documented. Anything else counts as not passed, and an aborted build is not auto-fixed.
 
 **Safety**
 

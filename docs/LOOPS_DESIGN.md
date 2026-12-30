@@ -1,0 +1,171 @@
+# Design: loops
+
+**Date:** 2026-12-30 · **Status:** Proposed, not built
+**Related:** [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
+
+Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
+
+**All the loops are required.** Every change goes through each of them, run by a `LoopEngine`. Where Minion cannot or may not do a loop's work yet, a person does it, and the loop records the result.
+
+## 1. The loops
+
+| Loop | When | What it does | Open Minion today |
+|---|---|---|---|
+| **inner** | Before the push | Cheap checks, then auto-fix | Not built |
+| **pr** | After the push | CI, then auto-fix, also after the PR is open | CI and auto-fix within a run. Nothing after the PR is open |
+| **review** | On the pull request | Findings, one round of fixes | Built |
+| **approval** | Before merge | Decide whether the change is safe | Plan approval, and a person reviews the draft PR |
+| **merge** | The main branch | Keep main healthy | Not built |
+| **beta**, **experiment**, and later ones | After merge, over days or weeks | Check the change in use | Not built |
+
+### Who does the work
+
+| Loop | First version | Later |
+|---|---|---|
+| inner, pr, review | Minion | |
+| approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
+| merge | A person merges; the loop watches the main branch's checks | Auto-fix of the main branch |
+| beta, experiment | A person records the outcome | Once there is a deployed service |
+
+**Minion still only opens draft PRs and never merges.** A loop that a person does keeps that rule. Letting Minion approve or merge is a separate decision.
+
+## 2. Code
+
+```text
+minion/durable/workflows/
+  task.py          # prepares the task and hands it to LoopEngine
+  address.py
+  loops/
+    engine.py      # LoopEngine
+    base.py        # what a loop is
+    auto_fix.py    # the fix-and-check step, built once
+    inner.py
+    pr.py
+    review.py
+    approval.py
+    merge.py
+    beta.py
+    experiment.py
+```
+
+Loops are workflow code, so they stay under `durable/`.
+
+### What a loop is
+
+```python
+class Loop(Protocol):
+    name: str  # as in factory.yaml, the audit log and `minion stats`
+
+    async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult: ...
+
+
+class LoopResult(BaseModel):
+    outcome: Literal["passed", "failed", "blocked"]
+    auto_fix_rounds: int = 0  # rounds used
+    detail: str = ""
+```
+
+`auto_fix.py` is what the loops share: check, and while it fails and rounds remain, give the agent the log, commit and check again. Each loop supplies only its check.
+
+The rules that hold in every loop live there too: stay inside the cost and time limits, do not auto-fix infrastructure failures, do not delete tests, do not overwrite a person's commits.
+
+### `LoopEngine`
+
+```python
+class LoopEngine:
+    """Runs the loops in order. Workflow code: no I/O, clock or randomness of its own."""
+
+    DELIVERY = (InnerLoop(), PrLoop(), ReviewLoop(), ApprovalLoop())
+    AFTER_MERGE = (MergeLoop(), BetaLoop(), ExperimentLoop())
+
+    async def run(self, run: Steps, task, prepared, loops) -> LoopResult:
+        for loop in loops:
+            await run._audit("LOOP_STARTED", loop=loop.name)
+            result = await loop.run(run, task, prepared)
+            await run._audit("LOOP_ENDED", loop=loop.name, **result.model_dump())
+            if result.outcome == "blocked":
+                break
+        return result
+```
+
+The engine owns what every loop needs: the order, the audit log and statistics, the cost and time limits, and stopping. A loop owns only its check. The inner loop never blocks: after its last round it reports `failed` and the change is pushed, because the pr loop decides.
+
+### Two kinds of loop
+
+- **Delivery loops** (inner, pr, review, approval) run inside a task's workflow, in the order `LoopEngine` lists. Waiting for a person uses a Temporal signal.
+- **Loops after merge** (merge, beta, experiment) outlive the task. Each is its own workflow, started when a PR is merged, so a task does not stay open for weeks.
+
+## 3. `factory.yaml`
+
+Version 2 is not built yet, so it can still take this shape at no cost. It replaces `ci` and `inner_loop` in the [earlier design](CI_AND_INNER_LOOP_DESIGN.md#2-factoryyaml):
+
+```yaml
+version: 2
+
+loops:
+  inner:                      # required
+    auto_fix_rounds: 2
+    image: open-minion-verify
+    steps:
+      unit: pytest -q -p no:cacheprovider
+
+  pr:                         # required: the result that counts
+    provider: github-actions  # github-actions | cloudflare-builds | jenkins
+    required_steps: [format, lint, unit]
+    auto_fix_rounds: 2        # was limits.max_repairs
+
+  review:
+    fix: [high, medium]
+    rules_dir: .minion/review
+
+  approval: {by: person}      # the only value for now
+  merge: {by: person}
+  beta: {by: person}
+  experiment: {by: person}
+
+agents:
+  review: {model: flash, skills: []}   # who reviews; the loop says when
+
+limits:                       # for the whole task, across all loops
+  max_cost_usd: 5
+  max_minutes: 45
+```
+
+The rule: `agents` says **who** does the work and `loops` says **when and how often**. So `fix` and `rules_dir` move from `agents.review` to `loops.review`, and `enabled` is dropped, since the loop is required. **`inner` and `pr` must be in the file**; the others take their defaults when left out.
+
+| Missing | Result |
+|---|---|
+| `loops.inner`, or it has no `steps` | The file is rejected and the task is blocked |
+| Neither `image` nor `template` for the worker's runner | Blocked at setup | The test agent is a step, not a loop, and stays as it is.
+
+Version 1 files are still read and converted. One without `verify.local` has no inner loop to convert to, so from step 4 it is rejected with a message saying what to add.
+
+## 4. Adding a loop later
+
+1. A module in `loops/` that satisfies `Loop`.
+2. Its settings under `loops.<name>`.
+3. One entry in `LoopEngine`, in `DELIVERY` or `AFTER_MERGE`.
+4. A guard with Temporal's `workflow.patched`, so that tasks already running keep their old order. Without it, adding a loop breaks them on replay.
+
+This is deliberately a fixed list in code, with no plugin system: the order matters for safety, and a repository must not be able to change which checks can be skipped.
+
+## 5. Order of work
+
+| # | Step | Changes behaviour |
+|---|---|---|
+| 1 | `LoopEngine`, with today's loops moved into `loops/` and `auto_fix.py` | No |
+| 2 | `factory.yaml` version 2 with `loops`; review becomes required | Yes |
+| 3 | Jenkins as a `pr` provider | Adds a provider |
+| 4 | `inner` loop with Docker, then E2B | Yes |
+| 5 | `pr` loop auto-fixes a check that fails after the PR is open | Yes |
+| 6 | `approval` and `merge`, done by a person and recorded | Yes |
+| 7 | `beta` and `experiment`, done by a person and recorded | Yes |
+
+Step 1 is checked by the existing tests and by replaying histories recorded before the move.
+
+## 6. Open points
+
+- **Repositories must add inner steps.** The demo repository has none. Its simulator step may not run without network, so its inner loop would be format and unit checks.
+- **The inner loop needs a sandbox.** Since it is required, a worker without `MINION_RUNNER` cannot run tasks once step 4 is done.
+- **Review now costs a model call on every task**, and it has not yet run on a real model.
+- **Beta and experiment have nothing to watch yet.** The demo is firmware in a simulator, with no deployment.
