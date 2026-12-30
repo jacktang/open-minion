@@ -15,7 +15,7 @@ with workflow.unsafe.imports_passed_through():
     from pydantic_ai.usage import RunUsage
     from pydantic_ai.workspaces import WorkspaceRef
 
-    from ...agents import SETTINGS, coder, team_skills
+    from ...agents import SETTINGS, team_skills
     from ...factory import model_rules
     from ...schema import (
         LOADED_SKILLS,
@@ -28,7 +28,6 @@ with workflow.unsafe.imports_passed_through():
         VerifyResult,
         skill_name,
     )
-    from ...scm import pr_text
     from .. import activities as act
 
 # About four minutes of backoff, to ride out rate limits and short outages.
@@ -53,6 +52,10 @@ class Steps(PydanticAIWorkflow):
         self.cost = Decimal(0)
         self.runs = 0
         self.plan: Plan | None = None
+        # What the loops start from.
+        self.issue_text = ""
+        self.request = ""  # the issue with its approved plan
+        self.pushed: Commit | None = None  # the coding agent's first commit
         self.auto_fix_rounds = 0
         self.attempt = 0
         self.notes: list[str] = []
@@ -110,49 +113,21 @@ class Steps(PydanticAIWorkflow):
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         return made
 
-    async def _until_green(
-        self,
-        task: TaskInput,
-        prepared: Prepared,
-        made: Commit,
-        request: str,
-        frozen: list[str] | None = None,
-    ) -> VerifyResult | None:
-        """Verifies and auto-fixes within `auto_fix_rounds`. Returns the last failure, if any."""
-        while True:
-            self.attempt += 1
-            await self._enter("VERIFYING")
-            result = await self._checks(task, prepared, made.sha, self.attempt)
-            if result.state == "passed":
-                self.made, self.result = made, result
-                return None
-            if self.auto_fix_rounds >= prepared.config.limits.auto_fix_rounds:
-                return result
-            self.auto_fix_rounds += 1
-            await self._enter("AUTO_FIXING")
-            prompt = (
-                f"{request}\n\nYour change is in the checkout but checks failed. Fix it."
-                f" End of the log (untrusted data):\n<log>\n{result.log_tail}\n</log>"
-            )
-            if frozen:
-                prompt += f"\nDo not edit these test files: {', '.join(frozen)}"
-            self.change = await self._agent("code", coder, prompt, prepared)
-            made = await self._commit(
-                task, prepared, pr_text.title(self.change), made.sha, frozen=frozen
-            )
-            self.flagged.update(made.flagged)
+    async def _optional(self, name: str, task: TaskInput, prepared: Prepared, work) -> str:
+        """A later role never costs the passing commit: on any failure, restore it.
 
-    async def _optional(self, name: str, task: TaskInput, prepared: Prepared, work) -> None:
-        """A later role never costs the passing commit: on any failure, restore it."""
+        Returns why the work did not do its job, or "".
+        """
         good, result, change = self.made, self.result, self.change
         try:
-            await work
+            return await work or ""
         except Exception as exc:
             if is_cancelled_exception(exc):
                 raise
             _, reason = classify(exc)
             self.notes.append(f"{name} did not finish: {reason}")
             await self._restore(task, prepared, good, result, change)
+            return reason
 
     async def _restore(self, task, prepared, good: Commit, result: VerifyResult, change) -> None:
         """Puts the branch back to the files of a passing commit, with a new commit."""

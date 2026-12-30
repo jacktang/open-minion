@@ -5,8 +5,8 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 
-from .review import ReviewSteps
-from .steps import Blocked, classify, context
+from .loops import LoopEngine
+from .steps import Blocked, Steps, classify, context
 
 with workflow.unsafe.imports_passed_through():
     from ...agents import coder, investigator, planner, reviewer, tester
@@ -18,7 +18,7 @@ APPROVAL_TIMEOUT = timedelta(days=7)
 
 
 @workflow.defn
-class TaskWorkflow(ReviewSteps):
+class TaskWorkflow(Steps):
     """An issue to a draft pull request."""
 
     __pydantic_ai_agents__ = [planner, investigator, coder, reviewer, tester]
@@ -117,22 +117,17 @@ class TaskWorkflow(ReviewSteps):
     async def _implement(
         self, task: TaskInput, prepared: Prepared, issue_text: str, plan_text: str
     ) -> None:
-        """Code, then tests, then review. Leaves a verified commit in `self.good`."""
-        request = f"{issue_text}\n\nApproved plan:\n{plan_text}"
+        """The coding agent's change, then the loops. Leaves a verified commit in `self.made`."""
+        self.issue_text = issue_text
+        self.request = f"{issue_text}\n\nApproved plan:\n{plan_text}"
         await self._enter("EXECUTING")
-        self.change = await self._agent("code", coder, request, prepared)
-        made = await self._commit(task, prepared, pr_text.title(self.change), prepared.base_sha)
-        failed = await self._until_green(task, prepared, made, request)
-        if failed:
-            raise Blocked(
-                f"checks still fail after {prepared.config.limits.auto_fix_rounds} auto-fix rounds:"
-                f" {failed.run_url}"
-            )
-        # From here on there is a passing commit, and nothing may lose it.
-        if prepared.config.agents.test.enabled:
-            await self._optional("Tests", task, prepared, self._add_tests(task, prepared, request))
-        if prepared.config.agents.review.enabled:
-            await self._optional("Review", task, prepared, self._review(task, prepared, issue_text))
+        self.change = await self._agent("code", coder, self.request, prepared)
+        self.pushed = await self._commit(
+            task, prepared, pr_text.title(self.change), prepared.base_sha
+        )
+        result = await LoopEngine().run(self, task, prepared)
+        if result.outcome == "blocked":
+            raise Blocked(result.detail)
 
     async def _publish(self, task: TaskInput, prepared: Prepared) -> tuple[str, str, str]:
         await self._enter("PUBLISHING")

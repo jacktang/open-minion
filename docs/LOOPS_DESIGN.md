@@ -1,6 +1,6 @@
 # Design: loops
 
-**Date:** 2026-12-30 · **Status:** Proposed, not built
+**Date:** 2026-12-30 · **Status:** Step 1 built (`LoopEngine` with the pr and review loops); the rest proposed
 **Related:** [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
@@ -60,7 +60,7 @@ class Loop(Protocol):
 
 
 class LoopResult(BaseModel):
-    outcome: Literal["passed", "failed", "blocked"]
+    outcome: Literal["passed", "failed", "blocked", "skipped"]
     auto_fix_rounds: int = 0  # rounds used
     detail: str = ""
 ```
@@ -75,7 +75,7 @@ The rules that hold in every loop live there too: stay inside the cost and time 
 class LoopEngine:
     """Runs the loops in order. Workflow code: no I/O, clock or randomness of its own."""
 
-    DELIVERY = (InnerLoop(), PrLoop(), ReviewLoop(), ApprovalLoop())
+    DELIVERY = (InnerLoop(), PullRequestLoop(), ReviewLoop(), ApprovalLoop())
     AFTER_MERGE = (MergeLoop(), BetaLoop(), ExperimentLoop())
 
     async def run(self, run: Steps, task, prepared, loops) -> LoopResult:
@@ -153,7 +153,7 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 
 | # | Step | Changes behaviour |
 |---|---|---|
-| 1 | `LoopEngine`, with today's loops moved into `loops/` and `auto_fix.py` | No |
+| 1 | **Built.** `LoopEngine`, with today's loops moved into `loops/` and `auto_fix.py` | No, apart from `LOOP_STARTED` and `LOOP_ENDED` in the audit log |
 | 2 | `factory.yaml` version 2 with `loops`; review becomes required | Yes |
 | 3 | Jenkins as a `pr` provider | Adds a provider |
 | 4 | `inner` loop with Docker, then E2B | Yes |
@@ -161,7 +161,9 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 | 6 | `approval` and `merge`, done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
-Step 1 is checked by the existing tests and by replaying histories recorded before the move.
+Step 1 is checked by the existing tests. Histories recorded before the move also replayed on the new code; they were removed afterwards, as no tasks were running.
+
+As built, the engine runs `pr` and `review` only, the test agent's step runs inside the pr loop, and a loop that is turned off ends as `skipped`. The other loops are added with their steps.
 
 ## 6. Open points
 

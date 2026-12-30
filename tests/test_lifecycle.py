@@ -1,6 +1,7 @@
 """The whole workflow on a real Temporal dev server, with a fake GitHub and a scripted model."""
 
 import asyncio
+import json
 import os
 import shutil
 import threading
@@ -116,6 +117,35 @@ def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
         sql = "SELECT type FROM events WHERE task_id = ?"
         types = [e["type"] for e in store().query(sql, [task.task_id])]
         assert {"CONFIG", "PUSHED", "PR_OPENED"} <= set(types)
+        assert loop_events(task) == [
+            ("LOOP_STARTED", "pr"),
+            ("LOOP_ENDED", "pr", "passed", 1),
+            ("LOOP_STARTED", "review"),
+            ("LOOP_ENDED", "review", "skipped", 0),
+        ]
+
+    scenario(body)
+
+
+def loop_events(task):
+    sql = "SELECT type, payload FROM events WHERE task_id = ? AND type LIKE 'LOOP_%' ORDER BY seq"
+    found = []
+    for row in store().query(sql, [task.task_id]):
+        d = json.loads(row["payload"])
+        ended = (d["outcome"], d["auto_fix_rounds"]) if "outcome" in d else ()
+        found.append((row["type"], d["loop"], *ended))
+    return found
+
+
+def test_a_blocked_loop_stops_the_engine(tmp_path, monkeypatch):
+    fake = make_repo(tmp_path, monkeypatch, config=CONFIG + "limits: {auto_fix_rounds: 0}\n")
+
+    async def body(handle, task):
+        outcome = await handle.result()
+        assert outcome.state == "BLOCKED"
+        assert outcome.reason.startswith("checks still fail after 0 auto-fix rounds")
+        assert loop_events(task) == [("LOOP_STARTED", "pr"), ("LOOP_ENDED", "pr", "blocked", 0)]
+        assert not fake.pulls and branches(fake) == ["main"]
 
     scenario(body)
 
