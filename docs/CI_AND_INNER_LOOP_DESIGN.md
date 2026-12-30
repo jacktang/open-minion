@@ -1,7 +1,7 @@
 # Design: CI providers and the inner loop
 
 **Date:** 2026-12-30 · **Status:** Proposed, not built
-**Related:** [Config design](CONFIG_DESIGN.md) · [Cloudflare plan](CLOUDFLARE_BUILDS_PLAN.md) · [Next stage](NEXT_STAGE_PLAN.md)
+**Related:** [Loops](LOOPS_DESIGN.md), which proposes `loops:` in place of section 2's `ci` and `inner_loop` · [Config design](CONFIG_DESIGN.md) · [Cloudflare plan](CLOUDFLARE_BUILDS_PLAN.md) · [Next stage](NEXT_STAGE_PLAN.md)
 
 ## 1. Two loops
 
