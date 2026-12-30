@@ -11,8 +11,8 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 
 | Loop | When | What it does | Open Minion today |
 |---|---|---|---|
-| **inner** | Before the push | Cheap checks, then repair | Not built |
-| **pr** | After the push | CI, then repair, also after the PR is open | CI and repair within a run. Nothing after the PR is open |
+| **inner** | Before the push | Cheap checks, then auto-fix | Not built |
+| **pr** | After the push | CI, then auto-fix, also after the PR is open | CI and auto-fix within a run. Nothing after the PR is open |
 | **review** | On the pull request | Findings, one round of fixes | Built |
 | **approval** | Before merge | Decide whether the change is safe | Plan approval, and a person reviews the draft PR |
 | **merge** | The main branch | Keep main healthy | Not built |
@@ -24,7 +24,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 |---|---|---|
 | inner, pr, review | Minion | |
 | approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
-| merge | A person merges; the loop watches the main branch's checks | Repair of the main branch |
+| merge | A person merges; the loop watches the main branch's checks | Auto-fix of the main branch |
 | beta, experiment | A person records the outcome | Once there is a deployed service |
 
 **Minion still only opens draft PRs and never merges.** A loop that a person does keeps that rule. Letting Minion approve or merge is a separate decision.
@@ -38,7 +38,7 @@ minion/durable/workflows/
   loops/
     engine.py      # LoopEngine
     base.py        # what a loop is
-    repair.py      # the fix-and-check step, built once
+    auto_fix.py    # the fix-and-check step, built once
     inner.py
     pr.py
     review.py
@@ -61,13 +61,13 @@ class Loop(Protocol):
 
 class LoopResult(BaseModel):
     outcome: Literal["passed", "failed", "blocked"]
-    rounds: int = 0  # repairs used
+    auto_fix_rounds: int = 0  # rounds used
     detail: str = ""
 ```
 
-`repair.py` is what the loops share: check, and while it fails and rounds remain, give the agent the log, commit and check again. Each loop supplies only its check.
+`auto_fix.py` is what the loops share: check, and while it fails and rounds remain, give the agent the log, commit and check again. Each loop supplies only its check.
 
-The rules that hold in every loop live there too: stay inside the cost and time limits, do not repair infrastructure failures, do not delete tests, do not overwrite a person's commits.
+The rules that hold in every loop live there too: stay inside the cost and time limits, do not auto-fix infrastructure failures, do not delete tests, do not overwrite a person's commits.
 
 ### `LoopEngine`
 
@@ -104,7 +104,7 @@ version: 2
 
 loops:
   inner:                      # required
-    max_rounds: 2
+    auto_fix_rounds: 2
     image: open-minion-verify
     steps:
       unit: pytest -q -p no:cacheprovider
@@ -112,7 +112,7 @@ loops:
   pr:                         # required: the result that counts
     provider: github-actions  # github-actions | cloudflare-builds | jenkins
     required_steps: [format, lint, unit]
-    max_rounds: 2             # was limits.max_repairs
+    auto_fix_rounds: 2        # was limits.max_repairs
 
   review:
     fix: [high, medium]
@@ -153,11 +153,11 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 
 | # | Step | Changes behaviour |
 |---|---|---|
-| 1 | `LoopEngine`, with today's loops moved into `loops/` and `repair.py` | No |
+| 1 | `LoopEngine`, with today's loops moved into `loops/` and `auto_fix.py` | No |
 | 2 | `factory.yaml` version 2 with `loops`; review becomes required | Yes |
 | 3 | Jenkins as a `pr` provider | Adds a provider |
 | 4 | `inner` loop with Docker, then E2B | Yes |
-| 5 | `pr` loop repairs a check that fails after the PR is open | Yes |
+| 5 | `pr` loop auto-fixes a check that fails after the PR is open | Yes |
 | 6 | `approval` and `merge`, done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
