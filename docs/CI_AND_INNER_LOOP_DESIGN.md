@@ -91,6 +91,8 @@ MINION_JENKINS_JOBS=open-minion   # the jobs Minion may trigger and read
 
 A repository says what to run. The machine's owner says where agent-written code runs and where keys are sent.
 
+A runnable example of a local E2B sandbox is in [examples/e2b-local](../examples/e2b-local/README.md).
+
 ## 3. Inner loop
 
 1. Before changing anything, run the steps on the base commit. If they fail, skip the inner loop for this task and say so.
