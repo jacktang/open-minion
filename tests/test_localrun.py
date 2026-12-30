@@ -1,35 +1,16 @@
-"""The local provider against a stand-in `docker` that runs the script on this machine."""
+"""Docker checks against the stand-in `docker` of conftest, which runs the script here."""
 
-import os
 import subprocess
-import sys
 
 import pytest
 
 from minion.ci import local_docker as localrun
-from minion.schema import LocalChecks, VerifyConfig
+from minion.schema import InnerConfig, VerifyConfig
 from minion.scm import checkout
-
-FAKE = f"""#!{sys.executable}
-import subprocess, sys
-args = sys.argv[1:]
-if args[0] != "run":
-    sys.exit(0)
-if "missing-image" in args:
-    print("no such image")
-    sys.exit(125)
-source = args[args.index("--volume") + 1].split(":")[0]
-sys.exit(subprocess.run(["sh", "-c", args[-1]], cwd=source).returncode)
-"""
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "docker").write_text(FAKE)
-    (bin_dir / "docker").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+def repo(tmp_path):
     path = tmp_path / "repo"
     path.mkdir()
     (path / "hello.txt").write_text("hello\n")
@@ -41,12 +22,13 @@ def repo(tmp_path, monkeypatch):
 
 def config(image="img", **steps):
     steps = steps or {"unit": "grep hello hello.txt"}
-    return VerifyConfig(required_steps=list(steps), local=LocalChecks(image=image, steps=steps))
+    return InnerConfig(image=image, steps=steps), VerifyConfig(required_steps=list(steps))
 
 
 def poll(repo, wanted):
+    inner, verify = wanted
     sha = checkout.head(repo)
-    return localrun.LocalDocker().poll(repo, "o/r", sha, "minion/x", wanted)
+    return localrun.LocalDocker(inner).poll(repo, "o/r", sha, "minion/x", verify)
 
 
 def test_runs_each_step_on_the_commit_only(repo):
@@ -67,11 +49,14 @@ def test_docker_errors_are_not_check_failures(repo):
 
 
 def test_preflight_names_what_is_missing(repo):
-    local = localrun.LocalDocker()
-    assert "not set" in local.preflight(repo, "x", VerifyConfig(required_steps=["unit"]))
-    lacking = config()
-    lacking.required_steps.append("lint")
-    assert "lacks lint" in local.preflight(repo, "x", lacking)
+    inner, verify = config()
+    local = localrun.LocalDocker(inner)
+    assert local.preflight(repo, "x", verify) is None
+    assert "needs `required_steps`" in local.preflight(
+        repo, "x", VerifyConfig(provider="cloudflare-builds", worker="w")
+    )
+    verify.required_steps.append("lint")
+    assert "lack lint" in local.preflight(repo, "x", verify)
 
 
 def test_the_container_is_locked_down():
