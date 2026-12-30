@@ -89,7 +89,7 @@ Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git, the [Temporal CLI](ht
 **Prepare the pilot repository** (commit to its default branch):
 
 1. Add `.minion/factory.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
-2. Build the image the inner loop runs in, on the worker: here, `docker build -t open-minion-verify -f docker/verify.Dockerfile .`. It runs without network, so the image must hold every dependency.
+2. Build the image the inner loop runs in, on the worker: here, `docker build -t open-minion-verify -f docker/verify.Dockerfile .`. It runs without network, so the image must hold every dependency. Minion never downloads an image: a task is blocked until the worker has it.
 3. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
 
 **Settings.** Copy the example file and fill in a model key and GitHub access:

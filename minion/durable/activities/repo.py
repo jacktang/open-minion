@@ -29,8 +29,8 @@ def prepare(task: TaskInput) -> Prepared:
     shutil.rmtree(path, ignore_errors=True)
     checkout.clone(repo_url(task.repo), path, base_sha, branch, gh.token(task.repo))
     repo_config = config.load(path, base_sha, default)
-    if task.mode == "change" and (problem := ci.LocalDocker().problem()):
-        raise config.ConfigError(f"the inner loop needs Docker: {problem}")
+    if task.mode == "change" and (problem := ci.LocalDocker(repo_config.inner).problem()):
+        raise config.ConfigError(f"the inner loop cannot run: {problem}")
     if task.local:
         provider = ci.LocalDocker(repo_config.inner)
     else:

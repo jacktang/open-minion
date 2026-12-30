@@ -59,9 +59,15 @@ def test_preflight_names_what_is_missing(repo):
     assert "lack lint" in local.preflight(repo, "x", verify)
 
 
+def test_an_image_the_worker_lacks_is_a_setup_problem():
+    inner, _ = config(image="unbuilt-image")
+    assert "unbuilt-image is not on the worker" in localrun.LocalDocker(inner).problem()
+
+
 def test_the_container_is_locked_down():
     args = localrun.command("img", "/src", "minion/x", "n", "true")
     assert args[args.index("--network") + 1] == "none"
+    assert args[args.index("--pull") + 1] == "never"
     assert args[args.index("--cap-drop") + 1] == "ALL"
     assert args[args.index("--user") + 1].split(":")[0] != "0"
     assert [args[i + 1] for i, a in enumerate(args) if a == "--env"] == ["HOME=/tmp"]

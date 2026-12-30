@@ -21,6 +21,8 @@ for name in ("GITHUB_TOKEN", "MINION_GITHUB_TOKEN", "MINION_GITHUB_APP_ID"):
 FAKE_DOCKER = f"""#!{sys.executable}
 import subprocess, sys
 args = sys.argv[1:]
+if args[:2] == ["image", "inspect"]:
+    sys.exit(1 if args[2] == "unbuilt-image" else 0)
 if args[0] != "run":
     sys.exit(0)
 if "missing-image" in args:

@@ -27,6 +27,9 @@ def command(image: str, source: str, branch: str, name: str, script: str) -> lis
         "docker",
         "run",
         "--rm",
+        # The repository names the image, so only one the worker already has may run.
+        "--pull",
+        "never",
         "--name",
         name,
         "--label",
@@ -73,11 +76,13 @@ class LocalDocker:
         self.beat = beat  # called while a step runs, so that a cancel can reach it
 
     def problem(self) -> str | None:
-        """Why Docker cannot be used on this worker, or None."""
+        """Why the steps cannot run on this worker, or None."""
         if not shutil.which("docker"):
             return "docker is not installed on the worker"
         if _docker("info").returncode:
             return "the Docker daemon is not running"
+        if self.inner and _docker("image", "inspect", self.inner.image).returncode:
+            return f"the image {self.inner.image} is not on the worker; build or pull it there"
         return None
 
     def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
