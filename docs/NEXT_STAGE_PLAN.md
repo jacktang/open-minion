@@ -123,4 +123,4 @@ The web UI, Cloudflare Workers Builds, team budgets, maintenance and on-call age
 
 1. Who writes the pilot issues, and what mix (bug, feature, cleanup)?
 2. Should checks before the push (item 5) be on by default?
-3. Do you still want Workers Builds soon? It is left out here.
+3. Workers Builds has its own [plan](CLOUDFLARE_BUILDS_PLAN.md). Should it wait for the pilot's first results?
