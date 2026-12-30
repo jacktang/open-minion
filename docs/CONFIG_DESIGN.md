@@ -49,7 +49,7 @@ verify:
   workflow: minion-verify.yml
   required_steps: [format, lint, unit]
 
-limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}
+limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}
 ```
 
 ## 3. Keys
@@ -78,7 +78,7 @@ Only `version` and `verify` are required.
 | `verify.workflow` | `minion-verify.yml` | GitHub Actions workflow |
 | `verify.required_steps` | | Steps that must pass |
 | `verify.local` | none | `{image, steps}` for `minion run --local` |
-| `limits.max_cost_usd`, `.max_minutes`, `.max_repairs` | `5`, `45`, `2` | Per task; repairs 0 to 5 |
+| `limits.max_cost_usd`, `.max_minutes`, `.auto_fix_rounds` | `5`, `45`, `2` | Per task; auto-fix rounds 0 to 5. The old name `max_repairs` is still read |
 
 Roles are `plan`, `investigate`, `code`, `test` and `review`; `default` takes `model` and `skills`.
 
@@ -119,7 +119,7 @@ team: {repo: jacktang/team-factory, ref: v1.2.0, path: .}      # or a GitHub rep
 
 - Both have the same layout: `skills/` and `review/`.
 - A repo replaces the local folder; there is one team source.
-- `ref` is required: a tag or a full commit SHA. The worker resolves it once, when the task starts, and keeps that commit for the whole task, repairs included.
+- `ref` is required: a tag or a full commit SHA. The worker resolves it once, when the task starts, and keeps that commit for the whole task, auto-fixes included.
 - The review agent gets the team's review rules and then the project's.
 - A missing default folder means no team content. A missing `team:` skill, or a configured folder or repo that cannot be read, blocks the task before any work.
 

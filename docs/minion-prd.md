@@ -11,7 +11,7 @@ Interactive coding agents tie work to one person's machine and attention. Result
 
 ## 2. Product
 
-A developer submits a GitHub Issue from the command line. Open Minion plans the change, edits the code, verifies it in GitHub Actions, makes bounded repairs, and opens a draft pull request with the evidence.
+A developer submits a GitHub Issue from the command line. Open Minion plans the change, edits the code, verifies it in GitHub Actions, makes a bounded number of auto-fixes, and opens a draft pull request with the evidence.
 
 **Users:** one team working in one Python repository.
 
@@ -40,7 +40,7 @@ All are MVP requirements.
 | R5 | Isolate execution | The worker runs no repository code; the verify job has a read-only token and no secrets |
 | R6 | Verify independently | A GitHub Actions run on the pushed commit decides pass or fail |
 | R7 | Protect the checks | `.github/` and `.minion/` edits are rejected; test and build file edits are flagged |
-| R8 | Repair within limits | At most two repair attempts by default |
+| R8 | Auto-fix within limits | At most two auto-fix rounds by default |
 | R9 | Enforce budget and time limits | The task stops as `BLOCKED` with the reason |
 | R10 | Survive restarts | A task continues after the worker restarts |
 | R11 | Cancel safely | No workflow run remains active |

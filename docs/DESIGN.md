@@ -94,15 +94,15 @@ stateDiagram-v2
     PLANNING --> EXECUTING
     PLANNING --> COMPLETED: --investigate
     EXECUTING --> VERIFYING
-    VERIFYING --> REPAIRING: check failed
-    REPAIRING --> VERIFYING
+    VERIFYING --> AUTO_FIXING: check failed
+    AUTO_FIXING --> VERIFYING
     VERIFYING --> PUBLISHING: all required checks pass
     PUBLISHING --> COMPLETED: draft PR open
 ```
 
 Terminal states are `COMPLETED`, `REJECTED`, `EXPIRED`, `BLOCKED`, `FAILED` and `CANCELLED`. Any active state can end in the last three.
 
-- `BLOCKED`: a person must change something (checks already fail on the base commit, budget spent, repair limit reached, forbidden path edited). There is no resume in the MVP; fix the cause and run again.
+- `BLOCKED`: a person must change something (checks already fail on the base commit, budget spent, auto-fix limit reached, forbidden path edited). There is no resume in the MVP; fix the cause and run again.
 - `FAILED`: an infrastructure or program error that retries did not clear.
 - `COMPLETED` means the deliverable exists. It does not mean merged.
 
@@ -117,7 +117,7 @@ One Temporal workflow per task. The workflow ID is `minion/{owner}/{repo}/{issue
 5. **Execute.** The coding agent edits files in the checkout.
 6. **Push.** The worker rejects forbidden paths **before** pushing, then commits and pushes the branch.
 7. **Verify.** Poll the run for that exact commit SHA. Read step results and, on failure, the job logs.
-8. **Repair.** Give the agent the plan and the end of the failing log, then push again. At most two repairs.
+8. **Auto-fix.** Give the agent the plan and the end of the failing log, then push again. At most two auto-fix rounds.
 9. **Publish.** When the run passes, open a draft PR for the verified commit.
 10. **Clean up.** Cancel active runs and delete the checkout. Delete the branch if no PR was opened.
 
@@ -185,7 +185,7 @@ The split follows Uber's factory building blocks ([architecture reference](uber_
 | Item | Where | Used by | In the MVP |
 |---|---|---|---|
 | Validation config | `.minion/factory.yaml`, `.github/workflows/minion-verify.yml` | Workflow | Yes |
-| Task limits (cost, time, repairs) | `.minion/factory.yaml` | Workflow | Yes. No project-wide budget |
+| Task limits (cost, time, auto-fix rounds) | `.minion/factory.yaml` | Workflow | Yes. No project-wide budget |
 | Instructions | `AGENTS.md` | All agents | Yes |
 | Models and agent settings | `.minion/factory.yaml` | Workflow | Stage 2 |
 | Review rules | `.minion/review/*.md` | Review agent | Stage 2 |
@@ -200,7 +200,7 @@ verify:
 limits:
   max_cost_usd: 5        # starting guess; tune in the prototype
   max_minutes: 45
-  max_repairs: 2
+  auto_fix_rounds: 2
 ```
 
 Rules for factory config:
@@ -218,7 +218,7 @@ The agent cannot run a package manager, so tasks that add or upgrade dependencie
 |---|---|---|---|
 | Planner (`minion_planner`) | Every change task | Read and search | `Plan`: summary, files, risks, tests |
 | Investigator (`minion_investigator`) | `--investigate` | Read and search | `Report`: summary, findings, next steps |
-| Code agent (`minion_coder`) | After planning or approval, and for each repair | Read, search, write, edit, create directory | `Change`: title, summary, risks |
+| Code agent (`minion_coder`) | After planning or approval, and for each auto-fix | Read, search, write, edit, create directory | `Change`: title, summary, risks |
 
 All three:
 
@@ -228,7 +228,7 @@ All three:
 - have fixed instructions in `minion/agents/roles.py`;
 - keep their names stable, because Temporal activity names use them.
 
-Auto-fix is not a separate agent. It is the code agent run again with the approved plan and the end of the failing log, at most `max_repairs` times.
+Auto-fix is not a separate agent. It is the code agent run again with the approved plan and the end of the failing log, at most `auto_fix_rounds` times.
 
 ### 8.3 Agent roles
 
@@ -256,7 +256,7 @@ Not part of the MVP. It would run after checks pass and before the PR is marked 
 - a general pass, then one pass for the team's review rules;
 - findings on changed lines only, each with a severity (high, medium, low) and its source;
 - its own time limit (8 minutes, taken from Uber's harness) and optionally its own model;
-- high and medium findings go to the code agent, within the same repair limit, and are then reviewed again.
+- high and medium findings go to the code agent, within the same auto-fix limit, and are then reviewed again.
 
 Platform capabilities and infrastructure beyond this (model and MCP gateways, skills marketplace, benchmarks, risk-gated landing) are not designed here.
 
@@ -366,7 +366,7 @@ Only `agents/` builds agents, so the agent libraries can be replaced there (the 
 | 3. GitHub delivery | A real issue becomes a draft PR |
 | 4. Pilot | Merge rate, unreverted merges and cost are reported |
 
-Test in the prototype: how long one push-to-result cycle takes, and whether two repairs are enough without local test runs.
+Test in the prototype: how long one push-to-result cycle takes, and whether two auto-fix rounds are enough without local test runs.
 
 **Later:** add E2B if the agent needs to run code while it works, or for untrusted repositories.
 

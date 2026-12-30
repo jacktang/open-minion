@@ -97,7 +97,7 @@ async def wait_state(handle, state):
         await asyncio.sleep(0.2)
 
 
-def test_repairs_then_opens_a_draft_pr(tmp_path, monkeypatch):
+def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
     fake = make_repo(tmp_path, monkeypatch)
 
     async def body(handle, task):

@@ -57,7 +57,7 @@ minion status TASK_ID
 - Plans first, with optional approval.
 - Edits code with file tools only; the worker never runs repository code.
 - Verifies each pushed commit with a GitHub Actions workflow that holds no secrets.
-- Makes at most two repair attempts.
+- Makes at most two auto-fix rounds.
 - Opens a **draft** pull request with the check results. It never merges.
 
 A web UI and multi-repository support come later.
@@ -166,7 +166,7 @@ verify:
   required_steps: [format, lint, unit]
   local: {image: my-verify, steps: {format: "...", lint: "...", unit: "..."}}   # for --local
 
-limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}   # max_repairs: 0 to 5
+limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}   # auto_fix_rounds: 0 to 5
 ```
 
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`; `review` takes `enabled`, `fix` and `rules_dir` (team review rules, `.minion/review/*.md`). An agent with no model anywhere uses the worker's `MINION_MODEL`.

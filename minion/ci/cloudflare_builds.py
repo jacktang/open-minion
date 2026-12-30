@@ -166,7 +166,7 @@ class CloudflareBuilds:
             checks = [Check(step=CHECK, status="FAIL")]
             log = self.api.log(build_id)
             return VerifyResult(state="failed", checks=checks, log_tail=log, **base)
-        # Cancelled, skipped or unknown: nothing says the code is at fault, so no repair.
+        # Cancelled, skipped or unknown: nothing says the code is at fault, so no auto-fix.
         return VerifyResult(state="infrastructure", log_tail=str(outcome), **base)
 
     def cancel(self, repo: str, branch: str) -> None:
