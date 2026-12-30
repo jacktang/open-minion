@@ -261,13 +261,15 @@ class Steps(PydanticAIWorkflow):
                 break
             waited = (workflow.now() - started).total_seconds()
             if result.run_id is None and waited > self.start_timeout:
-                raise Blocked("the verify workflow did not start; check its trigger and Actions")
+                raise Blocked(
+                    "the checks did not start; check the trigger and setup of the CI provider"
+                )
             if workflow.now() > self.deadline:
                 raise Blocked("time limit reached while waiting for checks")
             await workflow.sleep(self.poll_seconds)
         await self._do(act.record_checks, task.task_id, attempt, sha, result)
         if result.state == "infrastructure":
-            raise RuntimeError(f"the verify run ended '{result.log_tail}': {result.run_url}")
+            raise RuntimeError(f"the checks ended '{result.log_tail}': {result.run_url}")
         return result
 
 

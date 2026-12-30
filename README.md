@@ -161,7 +161,7 @@ agents:
   review:      {enabled: true, model: opus, fix: [high, medium], skills: []}   # fix: [] reports only
 
 verify:
-  provider: github-actions        # github-actions; cloudflare-builds is not built yet
+  provider: github-actions        # github-actions | cloudflare-builds (see below)
   workflow: minion-verify.yml
   required_steps: [format, lint, unit]
   local: {image: my-verify, steps: {format: "...", lint: "...", unit: "..."}}   # for --local
@@ -173,7 +173,30 @@ limits: {max_cost_usd: 5, max_minutes: 45, max_repairs: 2}   # max_repairs: 0 to
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
 
-### Skills
+### Cloudflare Workers Builds
+
+Not yet run against a Cloudflare account; see [the plan](docs/CLOUDFLARE_BUILDS_PLAN.md#7-what-was-built-and-what-is-still-unproven).
+
+```yaml
+verify:
+  provider: cloudflare-builds
+  worker: my-worker
+```
+
+In the repository, add `.minion/ci.sh` with the checks, which agents cannot edit:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+npm ci
+npm test
+```
+
+In the Worker's build settings, set both build commands to `bash .minion/ci.sh` and the preview command to `true`. Otherwise every branch is deployed, including code nobody has read. `verify.allow_previews: true` accepts that.
+
+On the worker, set `CLOUDFLARE_ACCOUNT_ID`, a user-owned `CLOUDFLARE_API_TOKEN` (Workers Builds Configuration: Edit, Workers Scripts: Read) and `MINION_CLOUDFLARE_WORKERS`.
+
+## Skills
 
 Skills follow the [Agent Skills](https://agentskills.io/specification) layout, one folder per skill with a `SKILL.md`, and are loaded by Pydantic AI's `Skills` capability. They come from three places:
 
