@@ -36,4 +36,4 @@ verify:
 limits:
   max_cost_usd: 5
   max_minutes: 45
-  max_repairs: 2                  # 0 to 5
+  auto_fix_rounds: 2              # 0 to 5

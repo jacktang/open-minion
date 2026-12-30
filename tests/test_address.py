@@ -104,12 +104,12 @@ def test_only_writers_can_mark_a_comment_answered(tmp_path, monkeypatch):
     address(fake, comments, check)
 
 
-def test_a_blocked_repair_still_puts_the_branch_back(tmp_path, monkeypatch):
+def test_a_blocked_auto_fix_still_puts_the_branch_back(tmp_path, monkeypatch):
     fake = make_repo(tmp_path, monkeypatch)
     real = checkout.commit
 
     def commit(path, base_sha, message, only=None, frozen=None, allow_empty=False, previous=None):
-        # The second commit of the follow-up is its repair.
+        # The second commit of the follow-up is its auto-fix.
         if "Add is wrong" not in message and previous != base_sha:
             if "documented" in (path / "calc.py").read_text():
                 raise checkout.ForbiddenChange("forbidden paths changed: x")

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -59,7 +60,13 @@ class VerifyConfig(Strict):
 class Limits(Strict):
     max_cost_usd: float = Field(default=5, gt=0)
     max_minutes: int = Field(default=45, gt=0)
-    max_repairs: int = Field(default=2, ge=0, le=5)
+    # `max_repairs` is the old name, still read from existing files.
+    auto_fix_rounds: int = Field(
+        default=2,
+        ge=0,
+        le=5,
+        validation_alias=AliasChoices("auto_fix_rounds", "max_repairs"),
+    )
 
 
 DEFAULT_TEST_PATHS = [

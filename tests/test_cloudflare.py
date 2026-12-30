@@ -187,7 +187,7 @@ def test_the_config_survives_a_round_trip():
 
 
 @needs_temporal
-def test_a_task_is_verified_and_repaired(tmp_path, monkeypatch):
+def test_a_task_is_verified_and_auto_fixed(tmp_path, monkeypatch):
     fake_github = make_repo(tmp_path, monkeypatch, config=YAML, extra={".minion/ci.sh": "true\n"})
     seen: dict[tuple[str, str], str] = {}
 

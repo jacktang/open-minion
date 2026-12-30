@@ -91,7 +91,7 @@ class ReviewSteps(Steps):
             self.notes.append(f"Review: {len(first)} findings, none to fix automatically")
             return
 
-        await self._enter("REPAIRING")
+        await self._enter("AUTO_FIXING")
         listed = "\n".join(
             f"- {f.path}:{f.line} [{f.severity}] {f.title}: {f.detail}" for f in wanted
         )
@@ -116,7 +116,7 @@ class ReviewSteps(Steps):
             await self._restore(task, prepared, good, result, change)
             return
 
-        # The PR describes the original change, not the last repair.
+        # The PR describes the original change, not the last auto-fix.
         self.change = change
         try:
             new, resolved = await self._find(task, prepared, context, earlier=wanted)

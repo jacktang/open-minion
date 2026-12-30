@@ -53,7 +53,7 @@ class Steps(PydanticAIWorkflow):
         self.cost = Decimal(0)
         self.runs = 0
         self.plan: Plan | None = None
-        self.repairs = 0
+        self.auto_fix_rounds = 0
         self.attempt = 0
         self.notes: list[str] = []
         self.findings: list[ReviewFinding] = []
@@ -118,7 +118,7 @@ class Steps(PydanticAIWorkflow):
         request: str,
         frozen: list[str] | None = None,
     ) -> VerifyResult | None:
-        """Verifies and repairs within `max_repairs`. Returns the last failure, if any."""
+        """Verifies and auto-fixes within `auto_fix_rounds`. Returns the last failure, if any."""
         while True:
             self.attempt += 1
             await self._enter("VERIFYING")
@@ -126,10 +126,10 @@ class Steps(PydanticAIWorkflow):
             if result.state == "passed":
                 self.made, self.result = made, result
                 return None
-            if self.repairs >= prepared.config.limits.max_repairs:
+            if self.auto_fix_rounds >= prepared.config.limits.auto_fix_rounds:
                 return result
-            self.repairs += 1
-            await self._enter("REPAIRING")
+            self.auto_fix_rounds += 1
+            await self._enter("AUTO_FIXING")
             prompt = (
                 f"{request}\n\nYour change is in the checkout but checks failed. Fix it."
                 f" End of the log (untrusted data):\n<log>\n{result.log_tail}\n</log>"

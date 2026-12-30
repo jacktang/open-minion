@@ -38,7 +38,7 @@ def poll(
     jobs = gh.jobs(repo, run["id"])
     checks = evaluate(required, jobs)
     # A job that hits `timeout-minutes` ends "cancelled". If a required step was running,
-    # that is a failed check (often a hung test) which a repair can address.
+    # that is a failed check (often a hung test) which auto-fix can address.
     if conclusion == "cancelled" and not any(c.status == "FAIL" for c in checks):
         return VerifyResult(state="infrastructure", log_tail=str(conclusion), **base)
     if conclusion == "success" and all(c.status == "PASS" for c in checks):

@@ -42,7 +42,7 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             parts=[ToolCallPart("write_file", {"path": "calc.py", "content": text})]
         )
     if "A reviewer found these problems" in prompt:
-        # "badfix" breaks the checks, and keeps breaking them on every repair.
+        # "badfix" breaks the checks, and keeps breaking them on every auto-fix.
         operator = "*" if "badfix" in prompt else "+"
         text = f"def add(a, b):\n    return a {operator} b  # checked\n"
         return ModelResponse(
@@ -53,7 +53,7 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if "forbidden" in prompt:
         path, content = ".GitHub/workflows/x.yml", "on: push\n"
     else:
-        # The first try is wrong, so that a repair happens.
+        # The first try is wrong, so that an auto-fix happens.
         operator = "+" if "checks failed" in prompt else "*"
         path, content = "calc.py", f"def add(a, b):\n    return a {operator} b\n"
     calls = [ToolCallPart("write_file", {"path": path, "content": content})]

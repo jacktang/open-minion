@@ -125,7 +125,7 @@ class TaskWorkflow(ReviewSteps):
         failed = await self._until_green(task, prepared, made, request)
         if failed:
             raise Blocked(
-                f"checks still fail after {prepared.config.limits.max_repairs} repairs:"
+                f"checks still fail after {prepared.config.limits.auto_fix_rounds} auto-fix rounds:"
                 f" {failed.run_url}"
             )
         # From here on there is a passing commit, and nothing may lose it.
