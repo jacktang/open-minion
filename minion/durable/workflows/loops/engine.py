@@ -4,7 +4,7 @@ from temporalio import workflow
 
 from ..steps import Steps
 from .base import Loop, LoopResult
-from .pr import PrLoop
+from .pr import PullRequestLoop
 from .review import ReviewLoop
 
 with workflow.unsafe.imports_passed_through():
@@ -15,7 +15,7 @@ class LoopEngine:
     # A fixed list in code: the order matters for safety, and a repository must not be able to
     # change which checks can be skipped. A new loop needs its own `workflow.patched` guard, so
     # that tasks already running keep their old order.
-    DELIVERY: tuple[Loop, ...] = (PrLoop(), ReviewLoop())
+    DELIVERY: tuple[Loop, ...] = (PullRequestLoop(), ReviewLoop())
 
     async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:
         """Stops at the first loop that blocks, and returns the last result."""

@@ -28,7 +28,7 @@ async def until_green(
     return await auto_fix(run, task, prepared, made, request, ci, frozen)
 
 
-class PrLoop:
+class PullRequestLoop:
     name = "pr"
 
     async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:

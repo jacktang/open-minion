@@ -75,7 +75,7 @@ The rules that hold in every loop live there too: stay inside the cost and time 
 class LoopEngine:
     """Runs the loops in order. Workflow code: no I/O, clock or randomness of its own."""
 
-    DELIVERY = (InnerLoop(), PrLoop(), ReviewLoop(), ApprovalLoop())
+    DELIVERY = (InnerLoop(), PullRequestLoop(), ReviewLoop(), ApprovalLoop())
     AFTER_MERGE = (MergeLoop(), BetaLoop(), ExperimentLoop())
 
     async def run(self, run: Steps, task, prepared, loops) -> LoopResult:
