@@ -103,13 +103,13 @@ Version 2 is not built yet, so it can still take this shape at no cost. It repla
 version: 2
 
 loops:
-  inner:
+  inner:                      # required
     max_rounds: 2
     image: open-minion-verify
     steps:
       unit: pytest -q -p no:cacheprovider
 
-  pr:                         # the result that counts
+  pr:                         # required: the result that counts
     provider: github-actions  # github-actions | cloudflare-builds | jenkins
     required_steps: [format, lint, unit]
     max_rounds: 2             # was limits.max_repairs
@@ -131,9 +131,14 @@ limits:                       # for the whole task, across all loops
   max_minutes: 45
 ```
 
-The rule: `agents` says **who** does the work and `loops` says **when and how often**. So `fix` and `rules_dir` move from `agents.review` to `loops.review`, and `enabled` is dropped, since the loop is required. A loop left out of the file takes its defaults; `inner` and `pr` need their commands and provider. The test agent is a step, not a loop, and stays as it is.
+The rule: `agents` says **who** does the work and `loops` says **when and how often**. So `fix` and `rules_dir` move from `agents.review` to `loops.review`, and `enabled` is dropped, since the loop is required. **`inner` and `pr` must be in the file**; the others take their defaults when left out.
 
-Version 1 files are still read and converted.
+| Missing | Result |
+|---|---|
+| `loops.inner`, or it has no `steps` | The file is rejected and the task is blocked |
+| Neither `image` nor `template` for the worker's runner | Blocked at setup | The test agent is a step, not a loop, and stays as it is.
+
+Version 1 files are still read and converted. One without `verify.local` has no inner loop to convert to, so from step 4 it is rejected with a message saying what to add.
 
 ## 4. Adding a loop later
 
@@ -160,6 +165,7 @@ Step 1 is checked by the existing tests and by replaying histories recorded befo
 
 ## 6. Open points
 
+- **Repositories must add inner steps.** The demo repository has none. Its simulator step may not run without network, so its inner loop would be format and unit checks.
 - **The inner loop needs a sandbox.** Since it is required, a worker without `MINION_RUNNER` cannot run tasks once step 4 is done.
 - **Review now costs a model call on every task**, and it has not yet run on a real model.
 - **Beta and experiment have nothing to watch yet.** The demo is firmware in a simulator, with no deployment.
