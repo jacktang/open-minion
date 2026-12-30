@@ -1,133 +1,203 @@
 # Open Minion — Factory Agent
 
-**An open-source, AI-native software factory for turning engineering tasks into verified, reviewable pull requests.**
+Open Minion turns a GitHub issue into a tested **draft** pull request. It plans, edits code with file tools only, checks the change in Docker and again in CI, has a second agent review it, and records every step. It never merges.
 
-Open Minion is a lightweight **Factory Agent** platform that orchestrates AI coding agents, isolated development environments, automated validation, and GitHub delivery.
-
-Instead of treating an AI agent as a standalone coding assistant, Open Minion treats software development as an end-to-end engineering workflow:
-
-**Task → Plan → Code → Test → Review → Pull Request**
-
-The goal is to make AI-driven software development repeatable, observable, controllable, and auditable.
-
-> **Project status:** Early-stage / under development. Architecture and implementation are evolving. Not yet recommended for production use.
+> **Project status:** early and under development. Not ready for production use. The full path described here has not yet been run end to end with a real model.
 
 ---
 
-## Why Open Minion?
+## Run the demo
 
-AI coding agents are becoming increasingly capable, but using them reliably in engineering teams introduces several challenges:
+[open-minion-demo](https://github.com/jacktang/open-minion-demo) is an ESP32 temperature alarm. Its CI compiles the sketch and runs it on a simulated board, so you need no hardware.
 
-- **Execution isolation:** Agents need controlled environments to inspect, modify, and test code.
-- **Workflow orchestration:** A coding task involves multiple steps, retries, validation, and state transitions.
-- **Quality assurance:** Generated code must pass deterministic checks before delivery.
-- **Human oversight:** Sensitive operations and important decisions should require approval.
-- **Observability:** Teams need visibility into agent runs, tool calls, execution time, and costs.
-- **Reproducibility:** Engineering work should be traceable from the original task to the final code changes.
+| Where | What runs there |
+|---|---|
+| Your computer | Temporal, the Minion worker and CLI, and the **inner loop**: `format` and `unit` in Docker |
+| GitHub Actions | The result that counts: `format`, `unit`, `build` and `sim` (the simulator) |
+| Model provider | The agents, with `deepseek-flash` |
 
-Open Minion provides the factory infrastructure around coding agents, rather than building another coding agent from scratch.
+The commands below are for macOS.
 
-## Core principles
+### 1. Install the tools
 
-1. **Replaceable parts** — Keep the factory workflow separate from the agent library, sandbox and model provider.
-2. **Isolated execution** — Run repository code only in disposable environments, never on the worker.
-3. **Deterministic validation** — Use tests, linters, type checks, and policy checks as quality gates.
-4. **Human-in-the-loop** — Require approval for privileged or high-impact operations.
-5. **Observable by default** — Capture execution traces, costs, failures, and workflow events.
-6. **Lightweight architecture** — Add infrastructure only for a clear need; the MVP runs a CLI, one worker and Temporal.
-7. **Auditable delivery** — Maintain a traceable history of tasks, attempts, decisions, and GitHub operations.
+You need git, Python 3.12+, [uv](https://docs.astral.sh/uv/), the [Temporal CLI](https://docs.temporal.io/cli) and Docker Desktop (running).
 
+```bash
+brew install git uv temporal
+brew install --cask docker        # then open Docker Desktop once
 
-
----
-
-## MVP
-
-One team, one Python repository, driven from the command line:
-
-```text
-minion run https://github.com/OWNER/REPO/issues/123 --plan
-minion plan TASK_ID
-minion approve TASK_ID
-minion status TASK_ID
+git clone https://github.com/jacktang/open-minion.git
+git clone https://github.com/jacktang/open-minion-demo.git
+cd open-minion && uv sync
 ```
 
-*The MVP is implemented and tested against a stand-in GitHub. It has not yet run against a real repository or model.*
+### 2. Prepare the demo repository
 
-- Plans first, with optional approval.
-- Edits code with file tools only; the worker never runs repository code.
-- Checks the change in Docker before the first push, and auto-fixes what fails (the inner loop).
-- Verifies each pushed commit with a GitHub Actions workflow that holds no secrets.
-- Makes at most two auto-fix rounds in each loop, by default.
-- Opens a **draft** pull request with the check results. It never merges.
+To use your own copy, fork it, then turn on **Issues** (Settings → General) and **Actions** (the Actions tab), which are off on a new fork. Use your owner name in the commands below, and open an issue for Minion to work on. A fork does not copy issues.
 
-A web UI and multi-repository support come later.
+`main` must hold a version 2 `.minion/factory.yaml`, and its latest `minion-verify` run should be green.
 
-## Stack
+### 3. Give Minion its keys
 
-| Concern | Choice |
+Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for the demo repository only:
+
+| Repository permission | Access |
 |---|---|
-| Language | Python |
-| Agent | Pydantic AI and Pydantic AI Harness |
-| Verification | GitHub Actions (E2B sandbox later) |
-| Durable workflow | Temporal |
-| Task records | DuckDB 2.0 |
-| Observability | Logfire |
-| Delivery | GitHub |
+| Contents | Read and write |
+| Pull requests | Read and write |
+| Actions | Read and write |
+| Issues | Read-only |
 
-## Documentation
-
-- [Product requirements](docs/minion-prd.md)
-- [Design](docs/DESIGN.md)
-
----
-
-## Getting started
-
-Needs Python 3.12+, [uv](https://docs.astral.sh/uv/), git, the [Temporal CLI](https://docs.temporal.io/cli) and Docker on the worker.
-
-**Prepare the pilot repository** (commit to its default branch):
-
-1. Add `.minion/factory.yaml` and `.github/workflows/minion-verify.yml`. Copy the ones here and adjust the install and check steps.
-2. Build the image the inner loop runs in, on the worker: here, `docker build -t open-minion-verify -f docker/verify.Dockerfile .`. It runs without network, so the image must hold every dependency. Minion never downloads an image: a task is blocked until the worker has it.
-3. Make sure no workflow triggered by `minion/**` branches or their pull requests gets secrets or a write token. See [Design §10](docs/DESIGN.md).
-
-**Settings.** Copy the example file and fill in a model key and GitHub access:
+Then, in the `open-minion` folder:
 
 ```bash
 cp .env.example .env
 ```
 
-`minion` reads `.env` from the directory you run it in; variables already set in your shell take precedence. Never commit it. For GitHub, use either:
-
-- a GitHub App (`MINION_GITHUB_APP_ID`, `MINION_GITHUB_APP_KEY`) with Contents, Pull requests and Actions read and write, and Issues read; or
-- `MINION_GITHUB_TOKEN`, a fine-grained token for that one repository with the same permissions, for a trial.
-
-**Run**, in three terminals:
+and set two lines in `.env`:
 
 ```bash
-temporal server start-dev --db-filename temporal.db
-uv run minion worker
-uv run minion run https://github.com/OWNER/REPO/issues/123 --plan
+DEEPSEEK_API_KEY=...
+MINION_GITHUB_TOKEN=...
 ```
 
-| Setting | Default |
+`minion` reads `.env` from the folder you run it in. Never commit it or paste its values anywhere. A GitHub App (`MINION_GITHUB_APP_ID`, `MINION_GITHUB_APP_KEY`) with the same permissions works instead of a token.
+
+### 4. Build the inner loop's image
+
+Once, and again whenever the Dockerfile changes:
+
+```bash
+cd ../open-minion-demo
+docker build -f .minion/verify.Dockerfile -t open-minion-demo-verify .minion
+cd ../open-minion
+```
+
+Minion never downloads this image, and the containers have no network.
+
+### 5. Start Temporal and the worker
+
+In two terminals, both in the `open-minion` folder:
+
+```bash
+temporal server start-dev --db-filename temporal.db     # web UI: http://localhost:8233
+```
+
+```bash
+uv run minion worker
+```
+
+### 6. Run a task
+
+In a third terminal. Issues [#5 to #9](https://github.com/jacktang/open-minion-demo/issues) go from easy to hard, so start with #5:
+
+```bash
+uv run minion run https://github.com/jacktang/open-minion-demo/issues/5 --plan
+```
+
+It prints a task ID. With `--plan`, the task waits for you:
+
+```bash
+uv run minion plan TASK_ID        # read the plan
+uv run minion approve TASK_ID     # or: minion reject TASK_ID --reason "..."
+uv run minion status TASK_ID      # state, checks, cost and the PR link
+uv run minion logs TASK_ID        # every step, including each loop
+uv run minion findings TASK_ID    # what the review agent found
+```
+
+The task then goes through these steps:
+
+1. The coding agent writes the change.
+2. **Inner loop:** `format` and `unit` run in Docker on your computer. Failures are auto-fixed, up to two rounds. Nothing has been pushed yet.
+3. **PR loop:** Minion pushes `minion/TASK_ID`, and GitHub Actions runs all four steps. Failures are auto-fixed, up to two rounds. If they still fail, the task is blocked.
+4. **Review loop:** the review agent reads the diff, and high and medium findings get one round of fixes.
+5. Minion opens a draft pull request. You review and merge it.
+
+To follow CI, open the repository's **Actions** tab. The `build` and `sim` steps first download the simulator image, so they take much longer than the inner loop.
+
+To have Minion act on your comments on the pull request, or to stop a task:
+
+```bash
+uv run minion address TASK_ID
+uv run minion cancel TASK_ID
+uv run minion list
+```
+
+### Run the demo's checks by hand
+
+This needs no Minion, token or model. It is useful for checking a `minion/...` branch yourself. Run it in the `open-minion-demo` folder.
+
+Format and unit tests, in the same image as the inner loop:
+
+```bash
+docker run --rm --network none -v "$PWD:/work" -w /work open-minion-demo-verify sh -c '
+  for f in firmware/*.ino firmware/*.h tests/unit/*.cpp; do
+    clang-format --style=file:.minion/clang-format --assume-filename=x.cpp < "$f" | diff -u "$f" - || exit 1
+  done
+  for f in tests/unit/*.cpp; do
+    g++ -std=c++17 -Wall -Werror -Ifirmware "$f" -o /tmp/unit && /tmp/unit || exit 1
+  done'
+```
+
+Compile and simulate, with [Velxio](https://github.com/davidmonterocrespo24/velxio) as CI runs it. These commands have not been tried on a Mac. If Docker reports no image for your platform, add `--platform linux/amd64` to `docker run`, which is slower.
+
+```bash
+VELXIO_IMAGE=$(awk '$1 == "VELXIO_IMAGE:" {print $2}' .github/workflows/minion-verify.yml)
+docker run -d --name velxio -p 127.0.0.1:3080:8001 \
+  -e SECRET_KEY=local-only -e DATA_DIR=/app/data \
+  -e DATABASE_URL=sqlite+aiosqlite:////app/data/velxio.db \
+  --entrypoint bash "$VELXIO_IMAGE" -c \
+  '. /opt/esp-idf/export.sh && cd /app && exec uvicorn app.main:app --host 0.0.0.0 --port 8001'
+curl -sf --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:3080/health
+
+uv run --with pyyaml==6.0.3 --with websockets==15.0.1 python .minion/sim/run.py build
+uv run --with pyyaml==6.0.3 --with websockets==15.0.1 python .minion/sim/run.py sim
+
+docker rm -f velxio
+```
+
+A simulated pass is not a hardware test.
+
+### Without GitHub Actions
+
+`minion run --local` checks the pushed commit in Docker on your computer in place of CI. **The demo cannot use it:** its `build` and `sim` steps need the simulator, so the task stops at setup with `the inner loop's steps lack build, sim`. It works for a repository whose required steps can all run in the inner loop's image, such as this one:
+
+```bash
+docker build -f docker/verify.Dockerfile -t open-minion-verify .
+uv run minion run --local ISSUE_URL
+```
+
+Minion still needs GitHub for the issue, the branch and the pull request.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `failed to spawn: temporal` or `command not found: temporal` | `brew install temporal`, and run `temporal` directly, not through `uv run` |
+| `the inner loop cannot run: the Docker daemon is not running` | Open Docker Desktop |
+| `the image ... is not on the worker` | Build it (step 4) |
+| `the inner loop is required` | The repository's `factory.yaml` has no inner loop. It is read from the default branch, so merge the change there |
+| `Permission ... denied`, or 403 on push | The token needs Contents: Read and write on that repository |
+| `a task for this issue is already active` | `uv run minion list`, then `cancel` the task |
+
+---
+
+## Use it on your own repository
+
+Commit these to its default branch:
+
+1. `.minion/factory.yaml`, with the inner and pr loops (below).
+2. A CI workflow that runs on pushes to `minion/**`, such as `.github/workflows/minion-verify.yml`, with one step for each name in `loops.pr.required_steps`. Copy the one here and adjust the install and check steps.
+
+No workflow triggered by `minion/**` branches or their pull requests may get secrets or a write token, because it runs code an agent wrote. Then build the inner loop's image on the worker, holding every dependency, and run as in the demo.
+
+| Setting in `.env` | Default |
 |---|---|
 | `MINION_MODEL` | `anthropic:claude-sonnet-5-6`, for agents with no model in `factory.yaml` |
 | `MINION_HOME` | `~/.minion` |
 | `TEMPORAL_ADDRESS` | `localhost:7233` |
 
-**Develop:** `uv run ruff format --check . && uv run ruff check . && uv run pytest`. The end-to-end tests are skipped unless `temporal` is on `PATH` or `TEMPORAL_BIN` is set.
-
-### ESP32 demo (simulated board)
-
-[open-minion-demo](https://github.com/jacktang/open-minion-demo) is a firmware project whose workflow compiles the sketch and runs it on a simulated ESP32 ([Velxio](https://github.com/davidmonterocrespo24/velxio), in Docker on the GitHub runner). You need no board and no local Docker. Give your GitHub token access to that repository, then:
-
-```bash
-uv run minion run https://github.com/jacktang/open-minion-demo/issues/1 --plan
-```
-
-Results and licence notes are in [the simulator plan](docs/FIRMWARE_SIM_PLAN.md).
+**Develop Open Minion:** `uv run ruff format --check . && uv run ruff check . && uv run pytest`. The end-to-end tests are skipped unless `temporal` is on `PATH` or `TEMPORAL_BIN` is set.
 
 ---
 
@@ -192,7 +262,7 @@ The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The ch
 
 ### Cloudflare Workers Builds
 
-Not yet run against a Cloudflare account; see [the plan](docs/CLOUDFLARE_BUILDS_PLAN.md#7-what-was-built-and-what-is-still-unproven).
+Not yet run against a Cloudflare account.
 
 ```yaml
 loops:
@@ -244,21 +314,12 @@ description: When adding a sensor
 1. ...
 ```
 
-To install a skill, copy its folder into `skills_dir`, name it on an agent, and merge. An agent sees the name and description of its skills, with `team:x` shown as `team-x`, and loads one when it applies. A named skill that is missing or has no `description` blocks the task. Agents cannot edit skills, and cannot run a skill's scripts, having no shell. The task log lists what each agent was offered. See [Factory config design](docs/CONFIG_DESIGN.md).
+To install a skill, copy its folder into `skills_dir`, name it on an agent, and merge. An agent sees the name and description of its skills, with `team:x` shown as `team-x`, and loads one when it applies. A named skill that is missing or has no `description` blocks the task. Agents cannot edit skills, and cannot run a skill's scripts, having no shell. The task log lists what each agent was offered.
 
 ```bash
 minion findings TASK_ID          # what the review found
 minion address TASK_ID           # act on PR comments from people with write access
 ```
-
-If CI is slow, run the checks in Docker on this machine. The image must hold all dependencies, since the container has no network.
-
-```bash
-docker build -f docker/verify.Dockerfile -t open-minion-verify .   # for this repository
-minion run --local ISSUE_URL
-```
-
-Details and limits: [Stage 2 design](docs/STAGE2_DESIGN.md).
 
 ## Contributing
 
