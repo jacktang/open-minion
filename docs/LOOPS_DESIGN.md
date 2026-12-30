@@ -33,7 +33,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 
 ```text
 minion/durable/workflows/
-  task.py          # the order of the loops, in one place
+  task.py          # prepares the task and hands it to LoopEngine
   address.py
   loops/
     engine.py      # LoopEngine
@@ -92,7 +92,7 @@ The engine owns what every loop needs: the order, the audit log and statistics, 
 
 ### Two kinds of loop
 
-- **Delivery loops** (inner, pr, review, approval) run inside a task's workflow, in the order `task.py` lists. Waiting for a person uses a Temporal signal.
+- **Delivery loops** (inner, pr, review, approval) run inside a task's workflow, in the order `LoopEngine` lists. Waiting for a person uses a Temporal signal.
 - **Loops after merge** (merge, beta, experiment) outlive the task. Each is its own workflow, started when a PR is merged, so a task does not stay open for weeks.
 
 ## 3. `factory.yaml`
