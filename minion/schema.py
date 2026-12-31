@@ -29,6 +29,7 @@ class InnerLoopConfig(Strict):
     image: str = Field(pattern=r"^[\w][\w./:@-]*$")
     steps: dict[str, str] = Field(min_length=1)
     auto_fix_rounds: int = Field(default=2, ge=0, le=5)
+    max_minutes: float = Field(default=15, gt=0)
 
 
 DEFAULT_WORKFLOW = "minion-verify.yml"
@@ -45,6 +46,8 @@ class PrLoopConfig(Strict):
     auto_fix_rounds: int = Field(default=2, ge=0, le=5)
 
     # Checks must accept what `model_dump` gives: the config travels through Temporal.
+    max_minutes: float = Field(default=45, gt=0)
+
     @model_validator(mode="after")
     def _fits_the_provider(self):
         cloudflare = self.provider == "cloudflare-builds"
@@ -60,8 +63,14 @@ class PrLoopConfig(Strict):
 
 
 class Limits(Strict):
-    max_cost_usd: float = Field(default=5, gt=0)
-    max_minutes: int = Field(default=45, gt=0)
+    max_minutes: float = Field(default=90, gt=0)  # the whole task; the loops have their own
+
+
+class Budget(Strict):
+    """What may be spent on models."""
+
+    task_usd: float = Field(default=5, gt=0)  # one run
+    issue_usd: float = Field(default=10, gt=0)  # every run for one issue
 
 
 DEFAULT_TEST_PATHS = [
@@ -175,6 +184,7 @@ class Agents(Strict):
 class ReviewLoopConfig(Strict):
     fix: list[Severity] = ["high", "medium"]  # [] reports only
     rules_dir: MinionPath = ".minion/review"
+    max_minutes: float = Field(default=15, gt=0)
 
 
 class Loops(Strict):
@@ -194,6 +204,7 @@ class RepoConfig(Strict):
     models: dict[Name, ModelDef] = {}
     agents: Agents = Agents()
     loops: Loops
+    budget: Budget = Budget()
     limits: Limits = Limits()
 
     @model_validator(mode="after")
@@ -345,6 +356,21 @@ class Commit(BaseModel):
     flagged: list[str]
     changed: list[str]
     step: list[str] = []  # what this commit changed
+
+
+class Spend(BaseModel):
+    """One model run, as the ledger keeps it."""
+
+    task_id: str
+    run: str
+    repo: str
+    issue: int
+    loop: str  # "" outside the loops
+    role: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None  # None: no price is known
 
 
 class Outcome(BaseModel):

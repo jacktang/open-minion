@@ -1,7 +1,7 @@
 """What every workflow of a task shares: state, budgets, agent runs, commits and checks."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from pydantic_ai_harness.temporal import PydanticAIWorkflow
@@ -24,6 +24,7 @@ with workflow.unsafe.imports_passed_through():
         Prepared,
         ReviewFinding,
         Role,
+        Spend,
         TaskInput,
         VerifyResult,
         skill_name,
@@ -42,6 +43,10 @@ class Blocked(Exception):
     """A person must change something."""
 
 
+class LoopTimeout(Blocked):
+    """A loop used up its time budget."""
+
+
 class Steps(PydanticAIWorkflow):
     """What every workflow of a task shares."""
 
@@ -51,6 +56,13 @@ class Steps(PydanticAIWorkflow):
         self.seq = 0
         self.cost = Decimal(0)
         self.runs = 0
+        self.repo = ""
+        self.issue = 0
+        self.spent_before = Decimal(0)  # by earlier tasks on the issue
+        self.ledger: list[Spend] = []
+        self.loop = ""  # the loop running now
+        self.loop_deadline: datetime | None = None
+        self.latest: Commit | None = None  # the last commit `auto_fix` checked
         self.plan: Plan | None = None
         # What the loops start from.
         self.issue_text = ""
@@ -97,6 +109,28 @@ class Steps(PydanticAIWorkflow):
         self.seq += 1
         await self._do(act.record_state, self.task_id, self.seq, state, actor, detail)
 
+    def start_loop(self, name: str, prepared: Prepared) -> None:
+        minutes = getattr(prepared.config.loops, name).max_minutes
+        self.loop, self.loop_deadline = name, workflow.now() + timedelta(minutes=minutes)
+
+    def end_loop(self) -> None:
+        self.loop, self.loop_deadline = "", None
+
+    def _time_left(self) -> tuple[float, Blocked]:
+        """Seconds to the nearer deadline, and what to raise when they are gone."""
+        if self.loop_deadline is not None and self.loop_deadline < self.deadline:
+            left = self.loop_deadline - workflow.now()
+            return left.total_seconds(), LoopTimeout(f"the {self.loop} loop's time budget ran out")
+        return (self.deadline - workflow.now()).total_seconds(), Blocked("time limit reached")
+
+    async def _load_spent(self, prepared: Prepared) -> None:
+        """Reads what the issue has cost, and stops here if nothing is left of its budget."""
+        spent = await self._do(act.issue_spent, self.repo, self.issue, self.task_id)
+        self.spent_before = Decimal(str(spent))
+        limit = prepared.config.budget.issue_usd
+        if self.spent_before >= Decimal(str(limit)):
+            raise Blocked(f"issue budget reached: ${spent:.2f} of ${limit:g} already spent")
+
     async def _commit(
         self,
         task: TaskInput,
@@ -133,6 +167,8 @@ class Steps(PydanticAIWorkflow):
 
     async def _restore(self, task, prepared, good: Commit, result: VerifyResult, change) -> None:
         """Puts the branch back to the files of a passing commit, with a new commit."""
+        # Putting it back must not be cut short by the budget that ran out.
+        self.loop_deadline = None
         message = f"Restore the last passing files\n\nRefs #{task.issue}"
         sha = await self._git(act.restore_and_push, task, prepared, good.sha, message)
         self.made, self.result, self.change = good, result, change
@@ -167,16 +203,20 @@ class Steps(PydanticAIWorkflow):
         timeout: timedelta | None = None,
         requests: int = 50,
     ):
-        limits = prepared.config.limits
+        budget = prepared.config.budget
         name = prepared.config.model_name(role)
         model = model_rules.encode(prepared.config.models[name]) if name else None
         skills = [skill_name(ref) for ref in prepared.config.skills_for(role)]
-        left = Decimal(str(limits.max_cost_usd)) - self.cost
-        seconds = (self.deadline - workflow.now()).total_seconds()
+        task_left = Decimal(str(budget.task_usd)) - self.cost
+        issue_left = Decimal(str(budget.issue_usd)) - self.spent_before - self.cost
+        left = min(task_left, issue_left)
         if left <= 0:
-            raise Blocked("cost limit reached")
+            raise Blocked(
+                "issue budget reached" if issue_left < task_left else "task budget reached"
+            )
+        seconds, out_of_time = self._time_left()
         if seconds <= 0:
-            raise Blocked("time limit reached")
+            raise out_of_time
         if timeout:
             seconds = min(seconds, timeout.total_seconds())
         # Passed in, so that what a failed run spent is still known.
@@ -196,20 +236,25 @@ class Steps(PydanticAIWorkflow):
             )
             completed = True
         except TimeoutError as exc:
-            raise Blocked("time limit reached") from exc
+            raise out_of_time from exc
         finally:
             self.runs += 1
             cost = None if usage.cost is None else Decimal(str(usage.cost))
             self.cost += cost or 0
-            await self._do(
-                act.record_usage,
-                self.task_id,
-                f"{self.runs}-{agent.name}",
-                prepared.config.models[name].model if name else "",
-                usage.input_tokens,
-                usage.output_tokens,
-                None if cost is None else float(cost),
+            spend = Spend(
+                task_id=self.task_id,
+                run=f"{self.runs}-{agent.name}",
+                repo=self.repo,
+                issue=self.issue,
+                loop=self.loop,
+                role=role,
+                model=prepared.config.models[name].model if name else SETTINGS.model,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cost_usd=None if cost is None else float(cost),
             )
+            self.ledger.append(spend)
+            await self._do(act.record_usage, spend)
         if completed and cost is None and not SETTINGS.allow_unpriced:
             raise Blocked("no price data for this model, so the cost limit cannot be enforced")
         return result.output
@@ -228,8 +273,11 @@ class Steps(PydanticAIWorkflow):
         )
 
     async def _inner_checks(self, prepared: Prepared, sha: str) -> VerifyResult:
+        seconds, out_of_time = self._time_left()
+        if seconds <= 0:
+            raise out_of_time
         # Containers run inside the activity. Heartbeats let a cancel or a dead worker show.
-        return await workflow.execute_activity(
+        running = workflow.execute_activity(
             act.run_inner_checks,
             args=[prepared, sha],
             start_to_close_timeout=timedelta(hours=2),
@@ -237,6 +285,10 @@ class Steps(PydanticAIWorkflow):
             retry_policy=RETRY,
             cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
         )
+        try:
+            return await asyncio.wait_for(running, timeout=seconds)
+        except TimeoutError as exc:
+            raise out_of_time from exc
 
     async def _checks(
         self, task: TaskInput, prepared: Prepared, sha: str, attempt: int
@@ -252,8 +304,9 @@ class Steps(PydanticAIWorkflow):
                 raise Blocked(
                     "the checks did not start; check the trigger and setup of the CI provider"
                 )
-            if workflow.now() > self.deadline:
-                raise Blocked("time limit reached while waiting for checks")
+            seconds, out_of_time = self._time_left()
+            if seconds <= 0:
+                raise out_of_time
             await workflow.sleep(self.poll_seconds)
         await self._do(act.record_checks, task.task_id, attempt, sha, result)
         if result.state == "infrastructure":

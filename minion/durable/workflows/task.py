@@ -36,7 +36,7 @@ class TaskWorkflow(Steps):
 
     @workflow.run
     async def run(self, task: TaskInput, poll_seconds: float, start_timeout: float) -> Outcome:
-        self.task_id = task.task_id
+        self.task_id, self.repo, self.issue = task.task_id, task.repo, task.issue
         self.poll_seconds, self.start_timeout = poll_seconds, start_timeout
         pr_url = None
         try:
@@ -69,6 +69,7 @@ class TaskWorkflow(Steps):
         await self._enter("PREPARING", actor=task.created_by)
         prepared: Prepared = await self._git(act.prepare, task, seconds=900)
         self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
+        await self._load_spent(prepared)
         await self._enter("BASELINE", base_sha=prepared.base_sha)
         await self._audit(
             "CONFIG",
@@ -133,6 +134,8 @@ class TaskWorkflow(Steps):
         await self._enter("PUBLISHING")
         # Flags and the change list cover the whole branch, also after a restore.
         body = pr_text.body(task, self.change, self.plan, self.made, self.result, self.notes)
+        limit = prepared.config.budget.issue_usd
+        body += "\n\n" + pr_text.cost(self.ledger, float(self.spent_before), limit)
         url = await self._git(act.publish, task, prepared, pr_text.title(self.change), body)
         await self._audit("PR_OPENED", url=url)
         if self.findings:

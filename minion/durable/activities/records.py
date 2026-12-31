@@ -2,7 +2,7 @@
 
 from temporalio import activity
 
-from ...schema import ReviewFinding, TaskInput, VerifyResult
+from ...schema import ReviewFinding, Spend, TaskInput, VerifyResult
 from .common import load_settings, open_store
 
 
@@ -47,14 +47,13 @@ def record_checks(task_id: str, attempt: int, sha: str, result: VerifyResult) ->
 
 
 @activity.defn
-def record_usage(
-    task_id: str, run: str, model: str, input_tokens: int, output_tokens: int, cost: float | None
-) -> None:
-    """`model` is from the repository's config, or "" for the worker's own setting."""
-    if not model:
-        settings_ = load_settings()
-        model = settings_.model
-    open_store().usage(task_id, run, model, input_tokens, output_tokens, cost)
+def record_usage(spend: Spend) -> None:
+    open_store().spend(spend)
+
+
+@activity.defn
+def issue_spent(repo: str, issue: int, task_id: str) -> float:
+    return open_store().spent_on_issue(repo, issue, task_id)
 
 
 @activity.defn

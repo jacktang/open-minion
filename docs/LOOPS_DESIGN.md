@@ -126,9 +126,12 @@ loops:
 agents:
   review: {model: flash, skills: []}   # who reviews; the loop says when
 
-limits:                       # for the whole task, across all loops
-  max_cost_usd: 5
-  max_minutes: 45
+budget:                       # model cost
+  task_usd: 5
+  issue_usd: 10
+
+limits:
+  max_minutes: 90             # the whole task; each loop also has max_minutes
 ```
 
 The rule: `agents` says **who** does the work and `loops` says **when and how often**. So `fix` and `rules_dir` move from `agents.review` to `loops.review`, and `enabled` is dropped, since the loop is required. **`inner` and `pr` must be in the file**; the others take their defaults when left out.
@@ -169,6 +172,7 @@ As built:
 - The test agent's step runs inside the pr loop, and the inner loop ends as `skipped` when it cannot check anything.
 - The inner loop covers the coding agent's first change. Later fixes (after CI fails, after review, added tests, `minion address`) are pushed directly.
 - The base commit is checked only once a check fails, which saves a run. If it fails too, nothing is auto-fixed and the inner loop ends as `skipped`.
+- Each loop has its own `max_minutes`. The inner loop then pushes what it has, the pr loop blocks, and the review loop leaves its findings for a person.
 - Review always runs; there is no switch to turn it off.
 - `loops` takes `inner`, `pr` and `review`. `approval`, `merge`, `beta` and `experiment` are rejected until built.
 - `template` is added with E2B. The runner is Docker, so there is no `MINION_RUNNER` yet.

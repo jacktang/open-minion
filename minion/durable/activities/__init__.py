@@ -3,6 +3,7 @@
 from .checks import cancel_checks, poll_checks, run_inner_checks
 from .pull_request import post_findings, prepare_followup, publish, reply
 from .records import (
+    issue_spent,
     record_checks,
     record_event,
     record_findings,
@@ -18,6 +19,7 @@ from .repo import (
     push_base,
     push_commit,
     read_diff,
+    reset_checkout,
     restore_and_push,
 )
 
@@ -38,8 +40,10 @@ ALL = [
     poll_checks,
     run_inner_checks,
     push_commit,
+    reset_checkout,
     record_checks,
     record_usage,
+    issue_spent,
     save_artifact,
     publish,
     cleanup,

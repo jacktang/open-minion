@@ -103,6 +103,7 @@ uv run minion approve TASK_ID     # or: minion reject TASK_ID --reason "..."
 uv run minion status TASK_ID      # state, checks, cost and the PR link
 uv run minion logs TASK_ID        # every step, including each loop
 uv run minion findings TASK_ID    # what the review agent found
+uv run minion bill --issue 5      # model cost; also --pr, --repo, --month 2027-01
 ```
 
 The task then goes through these steps:
@@ -236,6 +237,7 @@ loops:                            # when each check runs, in this order
   inner:                          # required: before the first push, in Docker on the worker
     image: my-verify
     auto_fix_rounds: 2            # 0 to 5
+    max_minutes: 15               # then the change is pushed anyway
     steps:
       format: "..."
       lint: "..."
@@ -245,16 +247,26 @@ loops:                            # when each check runs, in this order
     workflow: minion-verify.yml
     steps: [format, lint, unit]
     auto_fix_rounds: 2            # 0 to 5
+    max_minutes: 45               # then the task is blocked
   review:                         # always runs
     fix: [high, medium]           # fix: [] reports only
     rules_dir: .minion/review     # team review rules, *.md
+    max_minutes: 15               # then the findings are left for a person
 
-limits: {max_cost_usd: 5, max_minutes: 45}
+budget:                           # model cost only, not CI minutes
+  task_usd: 5                     # one run
+  issue_usd: 10                   # every run for one issue, `address` included
+  # month_usd: 100                # not built yet
+
+limits:
+  max_minutes: 90                 # the whole task, planning and coding included
 ```
 
 The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The change is then pushed even if checks still fail, and CI decides.
 
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`. `review` takes `model` and `skills`; its `fix` and `rules_dir` are in `loops.review`. An agent with no model anywhere uses the worker's `MINION_MODEL`.
+
+**Cost.** Each model run is a row on the worker's ledger, with its issue, task, loop, agent and model. The budgets are checked against it before every agent run. `minion bill` reads it, and each pull request shows its task's cost. The ledger is the file `MINION_HOME/minion.duckdb`, so each worker counts only its own spending.
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
 

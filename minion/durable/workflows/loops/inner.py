@@ -5,7 +5,7 @@ It never blocks. Whatever happens to the checks, the change is pushed, and the p
 
 from temporalio import workflow
 
-from ..steps import Steps
+from ..steps import LoopTimeout, Steps
 from .auto_fix import auto_fix
 from .base import LoopResult
 
@@ -45,19 +45,26 @@ class InnerLoop:
             used += 1
             return True
 
-        made, result = await auto_fix(
-            run, task, prepared, run.coded, run.request, check, spend, push=False
-        )
+        timed_out = False
+        try:
+            made, result = await auto_fix(
+                run, task, prepared, run.coded, run.request, check, spend, push=False
+            )
+        except LoopTimeout:
+            timed_out, made, result = True, run.latest, None
+            await run._git(act.reset_checkout, prepared, made.sha)
         await run._git(act.push_commit, task, prepared, made.sha)
         await run._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         run.coded = made
 
         rounds = f"{used} auto-fix round{'' if used == 1 else 's'}"
-        if result.state == "passed":
+        if result and result.state == "passed":
             if used:
                 run.notes.append(f"Inner loop: passed after {rounds}")
             return LoopResult(outcome="passed", auto_fix_rounds=used)
-        if sandbox_failed:
+        if timed_out:
+            outcome, detail = "failed", "its time budget ran out; pushed for CI to decide"
+        elif sandbox_failed:
             outcome, detail = "skipped", "the sandbox failed, so the change was not checked"
         elif base is not None and base.state != "passed":
             outcome, detail = "skipped", "the checks already fail on the base commit"
