@@ -53,7 +53,7 @@ Everything happens in the existing workflow, before the PR is opened. New states
 | Tools | Read and search only |
 | Sees | The issue, the diff, `AGENTS.md`, the checkout |
 | Does not see | The plan, or the code agent's conversation and summary |
-| Model | `agents.review.model`, else `agents.default.model` (section 9). With neither: `MINION_REVIEW_MODEL`, else `MINION_MODEL` |
+| Model | `agents.review.model`, else `agents.default.model` (section 9). With neither: `MINION_MODEL` |
 | Limit | 8 minutes and 25 requests per pass |
 
 It runs twice: a **general** pass, then a **team rules** pass if `.minion/review/*.md` exists. Rules are read from the base commit.
@@ -235,14 +235,16 @@ A finding nobody reacts to counts as neither, so a low 👎 rate may only mean n
 
 ## 9. Configuration, security and compatibility
 
-The factory config is `.minion/factory.yaml`; the [README](../README.md#factory-config) lists every option. An old `.minion/config.yaml` is still read when there is no `factory.yaml`.
+The factory config is `.minion/factory.yaml`; the [README](../README.md#factory-config) lists every option.
 
 ```yaml
 models:
   opus: {api: anthropic, model: claude-opus-5-6, key_env: ANTHROPIC_API_KEY}
 agents:
-  review: {enabled: true, model: opus, fix: [high, medium]}   # fix: [] reports only
+  review: {model: opus}
   test: {enabled: false}
+loops:
+  review: {fix: [high, medium]}   # fix: [] reports only
 ```
 
 - A repository defines models and agents choose them by name. The workflow passes a description of the model with each run; the worker builds it, reading the key from its environment then. Keys never enter the task history.

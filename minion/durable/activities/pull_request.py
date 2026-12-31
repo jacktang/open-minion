@@ -96,7 +96,7 @@ def prepare_followup(task: AddressInput) -> Followup:
     checkout.clone(repo_url(task.repo), path, head_sha, branch, gh.token(task.repo))
     repo_config = config.load(path, base_sha, default)
     provider = ci.provider(provider_name(task, repo_config), gh)
-    if problem := provider.preflight(path, base_sha, repo_config.verify):
+    if problem := provider.preflight(path, base_sha, repo_config.loops.pr):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
     rules, record = team.load(path, base_sha, repo_config, team_fetcher(gh))

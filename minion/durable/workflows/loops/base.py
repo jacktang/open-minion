@@ -13,7 +13,7 @@ with workflow.unsafe.imports_passed_through():
 
 
 class LoopResult(BaseModel):
-    # "skipped": the loop is turned off. "failed": it did not do its work, but the change goes on.
+    # "skipped": it could not check anything. "failed": the change goes on without it passing.
     outcome: Literal["passed", "failed", "blocked", "skipped"]
     auto_fix_rounds: int = 0  # rounds used on failing checks
     detail: str = ""

@@ -1,6 +1,6 @@
 # Design: loops
 
-**Date:** 2026-12-30 · **Status:** The inner, pr and review loops and version 2 of `factory.yaml` are built (inner with Docker only); the rest proposed
+**Date:** 2026-12-30 · **Status:** The inner, pr and review loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
 **Related:** [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
@@ -138,7 +138,7 @@ The rule: `agents` says **who** does the work and `loops` says **when and how of
 | `loops.inner`, or it has no `steps` | The file is rejected and the task is blocked |
 | Neither `image` nor `template` for the worker's runner | Blocked at setup | The test agent is a step, not a loop, and stays as it is.
 
-Version 1 files are still read and converted. One without `verify.local` has no inner loop to convert to, so from step 4 it is rejected with a message saying what to add.
+Only version 2 is read. Version 1 was removed before beta.
 
 ## 4. Adding a loop later
 
@@ -166,10 +166,10 @@ Step 1 is checked by the existing tests. Histories recorded before the move also
 As built:
 
 - The engine runs `inner`, `pr` and `review`. The other loops are added with their steps.
-- The test agent's step runs inside the pr loop, and a loop that is turned off ends as `skipped`.
+- The test agent's step runs inside the pr loop, and the inner loop ends as `skipped` when it cannot check anything.
 - The inner loop covers the coding agent's first change. Later fixes (after CI fails, after review, added tests, `minion address`) are pushed directly.
 - The base commit is checked only once a check fails, which saves a run. If it fails too, nothing is auto-fixed and the inner loop ends as `skipped`.
-- Version 1 files keep their meaning: `verify.local` is the inner loop and is required, and review stays optional.
+- Review always runs; there is no switch to turn it off.
 - `loops` takes `inner`, `pr` and `review`. `approval`, `merge`, `beta` and `experiment` are rejected until built.
 - `template` is added with E2B. The runner is Docker, so there is no `MINION_RUNNER` yet.
 - `--local` stays until Jenkins replaces it.

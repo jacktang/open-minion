@@ -53,7 +53,7 @@ def record_usage(
     """`model` is from the repository's config, or "" for the worker's own setting."""
     if not model:
         settings_ = load_settings()
-        model = settings_.review_model if run.endswith("minion_reviewer") else settings_.model
+        model = settings_.model
     open_store().usage(task_id, run, model, input_tokens, output_tokens, cost)
 
 

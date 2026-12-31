@@ -7,7 +7,6 @@ import re
 import uuid
 from pathlib import Path
 
-import duckdb
 import httpx
 import typer
 from dotenv import load_dotenv
@@ -319,10 +318,7 @@ def stats() -> None:
 
 def _review_stats(store: Store, gh, prs: list[dict]) -> None:
     """Findings fixed by auto-fix, and reactions from people with write access."""
-    try:
-        rows = store.query("SELECT outcome, count(*) AS n FROM findings WHERE round = 1 GROUP BY 1")
-    except duckdb.CatalogException:
-        return  # written by a worker from before reviews existed
+    rows = store.query("SELECT outcome, count(*) AS n FROM findings WHERE round = 1 GROUP BY 1")
     if not rows:
         return
     counts = {r["outcome"]: r["n"] for r in rows}

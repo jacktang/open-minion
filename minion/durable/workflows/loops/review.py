@@ -24,8 +24,6 @@ class ReviewLoop:
     name = "review"
 
     async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:
-        if not prepared.config.agents.review.enabled:
-            return LoopResult(outcome="skipped", detail="off in factory.yaml")
         before = run.auto_fix_rounds
         work = _review(run, task, prepared, run.issue_text)
         problem = await run._optional("Review", task, prepared, work)
@@ -81,7 +79,7 @@ async def _review(run: Steps, task: TaskInput, prepared: Prepared, context: str)
     first, _ = await _find(run, task, prepared, context)
     run.findings = first
     await run._do(act.record_findings, task.task_id, 1, first)
-    wanted = [f for f in first if f.severity in prepared.config.agents.review.fix]
+    wanted = [f for f in first if f.severity in prepared.config.loops.review.fix]
     if not wanted:
         run.notes.append(f"Review: {len(first)} findings, none to fix automatically")
         return ""

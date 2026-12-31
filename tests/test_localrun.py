@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from minion.ci import local_docker as localrun
-from minion.schema import InnerConfig, VerifyConfig
+from minion.schema import InnerLoopConfig, PrLoopConfig
 from minion.scm import checkout
 
 
@@ -22,7 +22,7 @@ def repo(tmp_path):
 
 def config(image="img", **steps):
     steps = steps or {"unit": "grep hello hello.txt"}
-    return InnerConfig(image=image, steps=steps), VerifyConfig(required_steps=list(steps))
+    return InnerLoopConfig(image=image, steps=steps), PrLoopConfig(required_steps=list(steps))
 
 
 def poll(repo, wanted):
@@ -53,7 +53,7 @@ def test_preflight_names_what_is_missing(repo):
     local = localrun.LocalDocker(inner)
     assert local.preflight(repo, "x", verify) is None
     assert "needs `required_steps`" in local.preflight(
-        repo, "x", VerifyConfig(provider="cloudflare-builds", worker="w")
+        repo, "x", PrLoopConfig(provider="cloudflare-builds", worker="w")
     )
     verify.required_steps.append("lint")
     assert "lack lint" in local.preflight(repo, "x", verify)

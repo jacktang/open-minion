@@ -29,10 +29,8 @@ TEMPORAL = os.environ.get("TEMPORAL_BIN") or shutil.which("temporal")
 pytestmark = pytest.mark.skipif(not TEMPORAL, reason="needs the temporal CLI (or TEMPORAL_BIN)")
 
 WORKFLOW = "name: minion-verify\non: push\n"
-CONFIG = (
-    "version: 1\nverify:\n  required_steps: [format, lint, unit]\n"
-    "  local: {image: img, steps: {format: 'true', lint: 'true', unit: 'true'}}\n"
-)
+INNER = "  inner: {image: img, steps: {format: 'true', lint: 'true', unit: 'true'}}\n"
+CONFIG = f"version: 2\nloops:\n{INNER}  pr: {{required_steps: [format, lint, unit]}}\n"
 
 
 def make_repo(tmp_path, monkeypatch, title="Add is wrong", config=CONFIG, extra=None) -> FakeGitHub:
@@ -115,7 +113,8 @@ def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
         assert "a + b" in fake.git("show", f"{made['head']}:calc.py")
         sql = "SELECT attempt, status FROM checks WHERE task_id = ? AND step = 'unit' ORDER BY 1"
         rows = store().query(sql, [task.task_id])
-        assert [r["status"] for r in rows] == ["PASS", "FAIL", "PASS"]
+        # The last one checks the commit that fixes what review found.
+        assert [r["status"] for r in rows] == ["PASS", "FAIL", "PASS", "PASS"]
         assert not (settings.load().checkouts / task.task_id).exists()
         sql = "SELECT type FROM events WHERE task_id = ?"
         types = [e["type"] for e in store().query(sql, [task.task_id])]
@@ -126,7 +125,7 @@ def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
             ("LOOP_STARTED", "pr"),
             ("LOOP_ENDED", "pr", "passed", 1),
             ("LOOP_STARTED", "review"),
-            ("LOOP_ENDED", "review", "skipped", 0),
+            ("LOOP_ENDED", "review", "passed", 0),
         ]
 
     scenario(body)
@@ -143,7 +142,11 @@ def loop_events(task):
 
 
 def test_a_blocked_loop_stops_the_engine(tmp_path, monkeypatch):
-    fake = make_repo(tmp_path, monkeypatch, config=CONFIG + "limits: {auto_fix_rounds: 0}\n")
+    fake = make_repo(
+        tmp_path,
+        monkeypatch,
+        config=CONFIG.replace("[format, lint, unit]}", "[format, lint, unit], auto_fix_rounds: 0}"),
+    )
 
     async def body(handle, task):
         outcome = await handle.result()

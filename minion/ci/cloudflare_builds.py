@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from ..schema import Check, VerifyConfig, VerifyResult
+from ..schema import Check, PrLoopConfig, VerifyResult
 from ..scm import checkout
 from .base import LOG_TAIL_CHARS
 
@@ -119,7 +119,7 @@ class CloudflareBuilds:
     def __init__(self, api: Cloudflare | None = None):
         self.api = api or Cloudflare()
 
-    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+    def preflight(self, path: Path, base_sha: str, config: PrLoopConfig) -> str | None:
         if checkout.read_at(path, base_sha, SCRIPT) is None:
             return f"{SCRIPT} is missing"
         try:
@@ -143,7 +143,7 @@ class CloudflareBuilds:
         return None
 
     def poll(
-        self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
+        self, path: Path, repo: str, sha: str, branch: str, config: PrLoopConfig
     ) -> VerifyResult:
         builds = [b for b in self.api.builds(self.api.tag(config.worker)) if _commit(b) == sha]
         found = [b for b in builds if _branch(b) == branch]

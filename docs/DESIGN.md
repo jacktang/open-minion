@@ -193,14 +193,18 @@ The split follows Uber's factory building blocks ([architecture reference](uber_
 
 ```yaml
 # .minion/factory.yaml
-version: 1
-verify:
-  workflow: minion-verify.yml
-  required_steps: [format, lint, unit]
+version: 2
+loops:
+  inner:
+    image: my-verify-image
+    steps: {unit: pytest -q}
+  pr:
+    workflow: minion-verify.yml
+    required_steps: [format, lint, unit]
+    auto_fix_rounds: 2
 limits:
   max_cost_usd: 5        # starting guess; tune in the prototype
   max_minutes: 45
-  auto_fix_rounds: 2
 ```
 
 Rules for factory config:

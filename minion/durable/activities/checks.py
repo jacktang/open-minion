@@ -12,11 +12,11 @@ from .common import blocking, github, provider_name
 @activity.defn
 @blocking
 def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
-    wanted = prepared.config.verify
+    wanted = prepared.config.loops.pr
     provider = ci.provider(provider_name(task, prepared.config), github())
     args = (Path(prepared.checkout), task.repo, sha, prepared.branch, wanted)
     if task.local:
-        return ci.LocalDocker(prepared.config.inner, activity.heartbeat).poll(*args)
+        return ci.LocalDocker(prepared.config.loops.inner, activity.heartbeat).poll(*args)
     return provider.poll(*args)
 
 
@@ -24,7 +24,7 @@ def poll_checks(task: TaskInput, prepared: Prepared, sha: str) -> VerifyResult:
 @blocking
 def run_inner_checks(prepared: Prepared, sha: str) -> VerifyResult:
     """The inner loop's steps on a commit that need not have been pushed."""
-    inner = prepared.config.inner
+    inner = prepared.config.loops.inner
     runner = ci.LocalDocker(inner, activity.heartbeat)
     return runner.run(Path(prepared.checkout), sha, prepared.branch, inner.steps)
 

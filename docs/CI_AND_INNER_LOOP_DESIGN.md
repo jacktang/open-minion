@@ -74,7 +74,7 @@ limits:
 | Its own key | `workflow` | `worker`, `allow_previews` | `job` |
 | Pipeline agents cannot edit | `.github/` | `.minion/ci.sh` | `.minion/Jenkinsfile` |
 
-**Version 1 files are still read**: `verify` becomes `ci`, and `verify.local` becomes `inner_loop`. A task logs a notice to update the file.
+Version 1 files are not read.
 
 ### Set on the worker, not in the repository
 
@@ -140,7 +140,7 @@ Stage results `SUCCESS` and `FAILED` are documented. Anything else counts as not
 | # | Step | Needs from you |
 |---|---|---|
 | 1 | Merge the Cloudflare provider (PR #20) | Review |
-| 2 | `factory.yaml` version 2, reading version 1; remove `--local` | |
+| 2 | `factory.yaml` version 2; remove `--local` | |
 | 3 | Jenkins provider, tested against a fake | |
 | 4 | Jenkins live test | Jenkins on your machine |
 | 5 | Inner loop with Docker | |

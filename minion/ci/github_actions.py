@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ..schema import Check, VerifyConfig, VerifyResult
+from ..schema import Check, PrLoopConfig, VerifyResult
 from ..scm import checkout
 from ..scm.github import GitHub
 from .base import LOG_TAIL_CHARS
@@ -57,13 +57,13 @@ class GitHubActions:
     def __init__(self, gh: GitHub):
         self.gh = gh
 
-    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+    def preflight(self, path: Path, base_sha: str, config: PrLoopConfig) -> str | None:
         if checkout.read_at(path, base_sha, f".github/workflows/{config.workflow}") is None:
             return f"workflow {config.workflow} is missing"
         return None
 
     def poll(
-        self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
+        self, path: Path, repo: str, sha: str, branch: str, config: PrLoopConfig
     ) -> VerifyResult:
         return poll(self.gh, repo, config.workflow, config.required_steps, sha, branch)
 

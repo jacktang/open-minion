@@ -165,7 +165,7 @@ def load(repo: Path, sha: str, repo_config: RepoConfig, fetch: Fetch) -> tuple[s
         offered = {role: repo_config.skills_for(role) for role in repo_config.active_roles()}
         refs = dict.fromkeys(ref for found in offered.values() for ref in found)
         _write(repo, {skill_name(ref): _skill_files(ref, project, team) for ref in refs})
-        own = _Folder(repo, sha, repo_config.agents.review.rules_dir, "")
+        own = _Folder(repo, sha, repo_config.loops.review.rules_dir, "")
         rules = team.rules("review", "team/") + own.rules("", "")
     record = {"minion": version("open-minion"), "team": origin, "agents": offered}
     return "\n\n".join(rules)[:RULES_CHARS], record

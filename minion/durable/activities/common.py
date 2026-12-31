@@ -78,4 +78,4 @@ def blocking(fn):
 
 def provider_name(task: TaskInput, repo_config: RepoConfig) -> str:
     """`--local` is chosen by the person starting the task, never by the repository."""
-    return "local" if task.local else repo_config.verify.provider
+    return "local" if task.local else repo_config.loops.pr.provider
