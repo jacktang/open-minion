@@ -17,6 +17,7 @@ class Settings:
     allow_unpriced: bool
     poll_seconds: float
     start_timeout_seconds: float
+    approval_poll_seconds: float
 
     @property
     def db_path(self) -> Path:
@@ -45,4 +46,5 @@ def load() -> Settings:
         allow_unpriced=env.get("MINION_ALLOW_UNPRICED") == "1",
         poll_seconds=float(env.get("MINION_POLL_SECONDS", "20")),
         start_timeout_seconds=float(env.get("MINION_START_TIMEOUT_SECONDS", "600")),
+        approval_poll_seconds=float(env.get("MINION_APPROVAL_POLL_SECONDS", "300")),
     )

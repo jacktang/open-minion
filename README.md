@@ -61,7 +61,12 @@ DEEPSEEK_API_KEY=...
 MINION_GITHUB_TOKEN=...
 ```
 
-`minion` reads `.env` from the folder you run it in. Never commit it or paste its values anywhere. A GitHub App (`MINION_GITHUB_APP_ID`, `MINION_GITHUB_APP_KEY`) with the same permissions works instead of a token.
+`minion` reads `.env` from the folder you run it in. Never commit it or paste its values anywhere. **To approve Minion's pull requests yourself, use a GitHub App instead of a token.** With your token, you are the author, and GitHub does not let an author approve.
+
+1. [Register a GitHub App](https://github.com/settings/apps/new). Any homepage URL will do. Turn **Webhook → Active** off, and give it the four repository permissions above.
+2. On the app's page, note the **App ID** and generate a **private key**.
+3. Choose **Install App** and select the demo repository only.
+4. In `.env`, set `MINION_GITHUB_APP_ID` and `MINION_GITHUB_APP_KEY` (the path to the key file), and remove `MINION_GITHUB_TOKEN`. Unset `GITHUB_TOKEN` in your shell too, since a token takes precedence over the app.
 
 ### 4. Build the inner loop's image
 
@@ -112,7 +117,10 @@ The task then goes through these steps:
 2. **Inner loop:** `format` and `unit` run in Docker on your computer. Failures are auto-fixed, up to two rounds. Nothing has been pushed yet.
 3. **PR loop:** Minion pushes `minion/TASK_ID`, and GitHub Actions runs all four steps. Failures are auto-fixed, up to two rounds. If they still fail, the task is blocked.
 4. **Review loop:** the review agent reads the diff, and high and medium findings get one round of fixes.
-5. Minion opens a draft pull request. You review and merge it.
+5. Minion opens a draft pull request. The task is now complete.
+6. **Approval loop:** you review, approve and merge. Minion records who approved which commit, and never approves or merges. `minion status TASK_ID` shows it.
+
+To enforce approval, protect `main` on GitHub: require one approval, and dismiss stale approvals.
 
 To follow CI, open the repository's **Actions** tab. The `build` and `sim` steps first download the simulator image, so they take much longer than the inner loop.
 
@@ -252,6 +260,11 @@ loops:                            # when each check runs, in this order
     fix: [high, medium]           # fix: [] reports only
     rules_dir: .minion/review     # team review rules, *.md
     max_minutes: 15               # then the findings are left for a person
+  approval:                       # optional: watches the PR until it is merged or closed
+    max_days: 14
+    green_lane:                   # labels low-risk commits; approves nothing
+      paths: ["docs/**", "*.md"]  # none by default
+      max_lines: 50
 
 budget:                           # model cost only, not CI minutes
   task_usd: 5                     # one run
@@ -265,6 +278,8 @@ limits:
 The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The change is then pushed even if checks still fail, and CI decides.
 
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`. `review` takes `model` and `skills`; its `fix` and `rules_dir` are in `loops.review`. An agent with no model anywhere uses the worker's `MINION_MODEL`.
+
+**Approval and the green lane.** An approval counts only from a person with write access, on the current head commit, while nobody with write access asks for changes. With `green_lane.paths` set, each commit gets a comment: **green lane** or **needs a person**, with the reasons. Green lane needs every changed file in `paths`, at most `max_lines` changed lines, no test, build or agent settings changed, CI passed, and a review that covered the commit and left nothing above low open. It is read with the task's config. The worker checks the pull request every 5 minutes (`MINION_APPROVAL_POLL_SECONDS`), then every 30 after a day, so it must be running to record anything.
 
 **Cost.** Each model run is a row on the worker's ledger, with its issue, task, loop, agent and model. The budgets are checked against it before every agent run. `minion bill` reads it, and each pull request shows its task's cost. The ledger is the file `MINION_HOME/minion.duckdb`, so each worker counts only its own spending.
 

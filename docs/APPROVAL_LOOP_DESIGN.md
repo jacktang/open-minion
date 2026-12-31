@@ -1,6 +1,6 @@
 # Design: the approval loop
 
-**Date:** 2027-01-01 · **Status:** Proposed, not built
+**Date:** 2027-01-01 · **Status:** Built, not yet tried on GitHub
 **Related:** [Loops](LOOPS_DESIGN.md) · [Uber notes, slide 19](uber_factory_engineering_portcon_2026_full_notes.md) · [Roadmap, stage 5](ROADMAP.md)
 
 The approval loop records the decision on a Minion pull request: who approved it, for which commit, and what happened next. **A person decides.** Minion does not approve, merge or mark a PR ready, and the loop makes no model calls.
@@ -89,7 +89,7 @@ loops:
       max_lines: 50
 ```
 
-The rules are read from the default branch when the loop starts. Agents cannot edit `.minion/`.
+The rules come from the task's config, which was read from the default branch. Agents cannot edit `.minion/`.
 
 ## 6. Commands
 
@@ -104,18 +104,19 @@ minion stats             # adds: approval rate, time to approval, label against 
 
 Out of scope here, and a separate decision. The evidence to ask for, from [Roadmap stage 5](ROADMAP.md): at least 100 labelled PRs, none labelled green lane that a person rejected or had to revert. This design records rejections. It does not detect reverts; the merge loop would.
 
-## 8. Order of work
+## 8. As built
 
-| # | Step |
-|---|---|
-| 1 | `ApprovalWorkflow` and the loop: reviews, merge and close, `status` |
-| 2 | Green lane label, its comment, and `stats` |
-| 3 | README: GitHub App and branch protection |
+All three steps of the design are built: the loop, the green lane label, and the README setup. Its three open questions were settled as proposed:
 
-Tests use the fake GitHub, with short poll intervals: approval, stale approval, changes requested, merge without approval, close, expiry, and each green lane rule.
+1. **Identity:** a GitHub App. A personal token still works, but its owner cannot approve.
+2. **Green lane label:** built now.
+3. **Changes requested:** nothing runs by itself. Use `minion address`.
 
-## 9. Decisions needed
+Also:
 
-1. **Identity.** Set up a GitHub App, or live with "merged without approval" on a personal token? Proposed: App.
-2. **Green lane label now or later?** Proposed: now, as step 2, because the evidence takes a long time to collect.
-3. **Changes requested.** Should the loop start `minion address` by itself? Proposed: not yet. It would spend money without anyone asking.
+- The loop records its state in an `approvals` table, one row per task, and each change in the task's log.
+- CI on the commit the task verified is taken as passed. For a later commit the CI provider is asked; with `--local` it is unknown.
+- Review covers only the task's own final commit, so any later commit needs a person.
+- The comment is not posted while CI is still running.
+- A GitHub outage does not end the wait; an error that no retry can fix does.
+- Commits are compared by their ID, so a rebase makes an approval stale.

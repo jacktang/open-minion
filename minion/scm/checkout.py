@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from ..schema import LOADED_SKILLS, Commit
-from .paths import flagged, forbidden, is_test
+from .paths import flagged, forbidden, matches
 
 
 class CheckoutError(RuntimeError):
@@ -175,7 +175,7 @@ def commit(
     since = previous or base_sha
     new = git(checkout, "diff", "--cached", "--name-only", "--no-renames", "-z", since)
     step = [p for p in new.split("\0") if p]
-    if only is not None and (bad := [p for p in step if not is_test(p, only)]):
+    if only is not None and (bad := [p for p in step if not matches(p, only)]):
         raise ForbiddenChange(f"the test role changed non-test files: {', '.join(bad)}")
     if bad := sorted(set(step) & set(frozen or [])):
         raise ForbiddenChange(f"the tester's files were changed: {', '.join(bad)}")

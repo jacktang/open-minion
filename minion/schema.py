@@ -1,5 +1,6 @@
 """Data passed between the CLI, the workflow and the activities."""
 
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
@@ -187,12 +188,26 @@ class ReviewLoopConfig(Strict):
     max_minutes: float = Field(default=15, gt=0)
 
 
+class GreenLane(Strict):
+    """Which commits are low risk. It labels them and approves nothing."""
+
+    paths: list[str] = []  # empty: nothing qualifies
+    max_lines: int = Field(default=50, gt=0)  # added plus removed
+
+
+class ApprovalLoopConfig(Strict):
+    by: Literal["person"] = "person"
+    max_days: float = Field(default=14, gt=0)  # then the loop stops watching
+    green_lane: GreenLane = GreenLane()
+
+
 class Loops(Strict):
     """The loops every change goes through. `agents` says who does the work."""
 
     inner: InnerLoopConfig
     pr: PrLoopConfig
     review: ReviewLoopConfig = ReviewLoopConfig()
+    approval: ApprovalLoopConfig = ApprovalLoopConfig()
 
 
 class RepoConfig(Strict):
@@ -273,6 +288,45 @@ class Prepared(BaseModel):
 class AddressInput(TaskInput):
     mode: Mode = "address"
     pr_url: str
+
+
+class Approval(BaseModel):
+    user: str
+    at: str  # ISO 8601, as GitHub gives it
+
+
+class Observation(BaseModel):
+    """A pull request as the approval loop sees it now."""
+
+    state: Literal["open", "merged", "closed"]
+    head_sha: str
+    approvals: list[Approval] = []  # by writers, of the head commit
+    changes_requested_by: list[str] = []
+    merged_by: str = ""
+    closed_by: str = ""
+    ci: Literal["passed", "failed", "pending", "unknown"] = "unknown"
+    green_lane: bool = False
+    reasons: list[str] = []  # why it needs a person
+
+    @property
+    def approved(self) -> bool:
+        return bool(self.approvals) and not self.changes_requested_by
+
+
+class ApprovalInput(BaseModel):
+    """What the approval loop starts from, and carries when its history starts again."""
+
+    task: TaskInput
+    prepared: Prepared
+    pr_url: str
+    made_sha: str  # the commit the task verified
+    reviewed_sha: str = ""  # set when review covered it and left nothing serious open
+    opened_at: datetime | None = None
+    seq: int = 10_000  # after the task's own events
+    seen: Observation | None = None
+    changes_requested: bool = False  # ever
+    polls_per_run: int = 500
+    resumed: bool = False
 
 
 class Comment(BaseModel):

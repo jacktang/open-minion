@@ -3,14 +3,21 @@
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    ChildWorkflowError,
+    WorkflowAlreadyStartedError,
+    is_cancelled_exception,
+)
 
+from .approval import ApprovalWorkflow
 from .loops import LoopEngine
 from .steps import Blocked, Steps, classify, context
 
 with workflow.unsafe.imports_passed_through():
     from ...agents import coder, investigator, planner, reviewer, tester
-    from ...schema import Outcome, Prepared, TaskInput
+    from ...schema import ApprovalInput, Outcome, Prepared, TaskInput
     from ...scm import pr_text
     from .. import activities as act
 
@@ -130,6 +137,27 @@ class TaskWorkflow(Steps):
         if result.outcome == "blocked":
             raise Blocked(result.detail)
 
+    async def _watch(self, task: TaskInput, prepared: Prepared, url: str) -> None:
+        """Starts the approval loop, which outlives this task."""
+        watch = ApprovalInput(
+            task=task,
+            prepared=prepared,
+            pr_url=url,
+            made_sha=self.made.sha,
+            reviewed_sha=self.reviewed_sha,
+        )
+        number = url.rstrip("/").split("/")[-1]
+        try:
+            await workflow.start_child_workflow(
+                ApprovalWorkflow.run,
+                watch,
+                id=f"minion-approval/{task.repo}/{number}".lower(),
+                parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+            )
+        except (WorkflowAlreadyStartedError, ChildWorkflowError) as exc:
+            # The pull request is open either way.
+            await self._audit("APPROVAL_NOT_WATCHED", error=str(exc)[:500])
+
     async def _publish(self, task: TaskInput, prepared: Prepared) -> tuple[str, str, str]:
         await self._enter("PUBLISHING")
         # Flags and the change list cover the whole branch, also after a restore.
@@ -138,6 +166,7 @@ class TaskWorkflow(Steps):
         body += "\n\n" + pr_text.cost(self.ledger, float(self.spent_before), limit)
         url = await self._git(act.publish, task, prepared, pr_text.title(self.change), body)
         await self._audit("PR_OPENED", url=url)
+        await self._watch(task, prepared, url)
         if self.findings:
             try:
                 await self._git(act.post_findings, task, url, self.findings)

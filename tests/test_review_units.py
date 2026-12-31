@@ -44,8 +44,8 @@ def test_select_drops_unchanged_and_keeps_most_severe_per_line():
 def test_test_paths():
     yes = ["tests/a.py", "x/tests/a.py", "test_a.py", "pkg/test_a.py", "a_test.go", "a.test.ts"]
     no = ["a.py", "contest.py", "src/latest/a.py", "conftest.py", "attests/a.py"]
-    assert all(paths.is_test(p, DEFAULT_TEST_PATHS) for p in yes)
-    assert not any(paths.is_test(p, DEFAULT_TEST_PATHS) for p in no)
+    assert all(paths.matches(p, DEFAULT_TEST_PATHS) for p in yes)
+    assert not any(paths.matches(p, DEFAULT_TEST_PATHS) for p in no)
 
 
 def test_agent_text_cannot_carry_a_marker():

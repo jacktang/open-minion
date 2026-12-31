@@ -19,6 +19,9 @@ class FakeGitHub:
         self.notes: list[dict] = []  # ordinary PR comments
         self.replies: list[tuple[str, str]] = []
         self.writers = {"owner"}
+        self.verdicts: list[dict] = []  # people's reviews of the pull request
+        self.pull_state: dict = {}  # "state", "merged_at", "merged_by"
+        self.closed_by = None
         self.lock = threading.Lock()
         fake = self
 
@@ -44,6 +47,8 @@ class FakeGitHub:
                     data["html_url"] = f"https://example.test/pull/{len(fake.pulls) + 1}"
                     fake.pulls.append(data)
                     return self._send(data, 201)
+                if "/issues/" in self.path and self.path.endswith("/comments"):
+                    fake.notes.append(json.loads(body))
                 if self.path.endswith("/replies") or self.path.endswith("/comments"):
                     fake.replies.append((self.path, json.loads(body)["body"]))
                     return self._send({}, 201)
@@ -91,7 +96,8 @@ class FakeGitHub:
         if path == "/repos/o/r":
             return ({"default_branch": "main"},)
         if parts == ["issues", "1"]:
-            return ({"title": self.title, "body": "add(2, 3) should be 5"},)
+            issue = {"title": self.title, "body": "add(2, 3) should be 5"}
+            return (issue | {"closed_by": self.closed_by},)
         if parts[:3] == ["git", "ref", "heads"]:
             return ({"object": {"sha": self.git("rev-parse", "main")}},)
         if parts[:2] == ["actions", "workflows"]:
@@ -108,7 +114,14 @@ class FakeGitHub:
         if parts[:2] == ["actions", "jobs"]:
             return (next(r for r in self.runs.values() if r["id"] == int(parts[2]))["log"],)
         if parts[:1] == ["pulls"] and parts[-1] == "reviews":
-            return (self.reviews,)
+            return (self.reviews + self.verdicts,)
+        if parts[:1] == ["pulls"] and parts[-1] == "files":
+            made = self.pulls[int(parts[1]) - 1]
+            out = self.git("diff", "--numstat", f"{made['base']}...{made['head']}")
+            rows = [line.split("\t") for line in out.splitlines()]
+            return (
+                [{"filename": n, "additions": int(a), "deletions": int(d)} for a, d, n in rows],
+            )
         if parts[:1] == ["pulls"] and parts[-1] == "comments":
             return (self.comments,)
         if parts[:1] == ["issues"] and parts[-1] == "comments":
@@ -119,7 +132,8 @@ class FakeGitHub:
             made = self.pulls[int(parts[1]) - 1]
             head = {"ref": made["head"], "sha": self.git("rev-parse", made["head"])}
             head["repo"] = {"full_name": "o/r"}
-            return ({"state": "open", "head": head, "base": {"ref": made["base"]}},)
+            found = {"state": "open", "head": head, "base": {"ref": made["base"]}}
+            return (found | self.pull_state,)
         if parts == ["pulls"]:
             return (self.pulls,)
         return ({"message": "not found"}, 404)

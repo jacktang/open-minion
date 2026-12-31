@@ -2,7 +2,7 @@
 
 from temporalio import activity
 
-from ...schema import ReviewFinding, Spend, TaskInput, VerifyResult
+from ...schema import ApprovalInput, ReviewFinding, Spend, TaskInput, VerifyResult
 from .common import load_settings, open_store
 
 
@@ -54,6 +54,11 @@ def record_usage(spend: Spend) -> None:
 @activity.defn
 def issue_spent(repo: str, issue: int, task_id: str) -> float:
     return open_store().spent_on_issue(repo, issue, task_id)
+
+
+@activity.defn
+def record_approval(watch: ApprovalInput, state: str) -> None:
+    open_store().approval(watch, state)
 
 
 @activity.defn

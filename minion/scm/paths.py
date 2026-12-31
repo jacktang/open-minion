@@ -49,7 +49,7 @@ def flagged(path: str) -> bool:
     )
 
 
-def is_test(path: str, patterns: list[str]) -> bool:
+def matches(path: str, patterns: list[str]) -> bool:
     """A pattern with a slash matches the whole path, otherwise the file name."""
     name = path.rsplit("/", 1)[-1]
     return any(fnmatchcase(path if "/" in p else name, p) for p in patterns)

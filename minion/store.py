@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS findings (
     task_id VARCHAR, round INTEGER, seq INTEGER, source VARCHAR, severity VARCHAR,
     path VARCHAR, line INTEGER, title VARCHAR, outcome VARCHAR, PRIMARY KEY (task_id, round, seq));
+CREATE TABLE IF NOT EXISTS approvals (
+    task_id VARCHAR PRIMARY KEY, repo VARCHAR, pr_url VARCHAR, state VARCHAR, head_sha VARCHAR,
+    approved_by VARCHAR, merged_by VARCHAR, closed_by VARCHAR, ci VARCHAR, green_lane BOOLEAN,
+    reasons VARCHAR, changes_requested BOOLEAN, opened_at TIMESTAMP, approved_at TIMESTAMP,
+    updated_at TIMESTAMP);
 """
 
 _write_lock = threading.Lock()
@@ -63,6 +68,14 @@ class Store:
         if not self.path.exists():
             return []
         # A writer in this process must not overlap a read-only open of the same file.
+        try:
+            return self._read(sql, params)
+        except duckdb.CatalogException:
+            # A database from before a table was added: create it, then ask again.
+            self.write("SELECT 1")
+            return self._read(sql, params)
+
+    def _read(self, sql: str, params: list | None) -> list[dict]:
         with _write_lock, self._connect(read_only=True) as con:
             cursor = con.execute(sql, params or [])
             names = [d[0] for d in cursor.description]
@@ -118,3 +131,24 @@ class Store:
         sql = "SELECT sum(cost_usd) AS c FROM ledger WHERE repo = ? AND issue = ? AND task_id != ?"
         rows = self.query(sql, [repo, issue, task_id])
         return (rows[0]["c"] or 0.0) if rows else 0.0
+
+    def approval(self, watch, state: str) -> None:
+        seen = watch.seen
+        opened = watch.opened_at.astimezone(UTC).replace(tzinfo=None)
+        times = sorted(a.at for a in seen.approvals) if seen else []
+        approved_at = None
+        if times and times[0]:
+            approved_at = datetime.fromisoformat(times[0]).astimezone(UTC).replace(tzinfo=None)
+        self.write(
+            "INSERT OR REPLACE INTO approvals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                *[watch.task.task_id, watch.task.repo, watch.pr_url, state],
+                seen.head_sha if seen else watch.made_sha,
+                ", ".join(a.user for a in seen.approvals) if seen else "",
+                *([seen.merged_by, seen.closed_by, seen.ci] if seen else ["", "", "unknown"]),
+                seen.green_lane if seen else False,
+                "; ".join(seen.reasons) if seen else "",
+                *[watch.changes_requested, opened, approved_at],
+                datetime.now(UTC).replace(tzinfo=None),
+            ],
+        )

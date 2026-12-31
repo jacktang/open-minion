@@ -119,7 +119,8 @@ def test_auto_fixes_then_opens_a_draft_pr(tmp_path, monkeypatch):
         sql = "SELECT type FROM events WHERE task_id = ?"
         types = [e["type"] for e in store().query(sql, [task.task_id])]
         assert {"CONFIG", "PUSHED", "PR_OPENED"} <= set(types)
-        assert loop_events(task) == [
+        # The approval loop runs apart, and may or may not have started yet.
+        assert [e for e in loop_events(task) if e[1] != "approval"] == [
             ("LOOP_STARTED", "inner"),
             ("LOOP_ENDED", "inner", "passed", 0),
             ("LOOP_STARTED", "pr"),

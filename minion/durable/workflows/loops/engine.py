@@ -3,6 +3,7 @@
 from temporalio import workflow
 
 from ..steps import LoopTimeout, Steps
+from .approval import ApprovalLoop
 from .base import Loop, LoopResult
 from .inner import InnerLoop
 from .pr import PullRequestLoop
@@ -18,10 +19,20 @@ class LoopEngine:
     # `workflow.patched` guard, so that they keep their old order.
     DELIVERY: tuple[Loop, ...] = (InnerLoop(), PullRequestLoop(), ReviewLoop())
 
-    async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:
+    # After the pull request is open, in its own workflow, because it waits for days.
+    AFTER_PUBLISH: tuple[Loop, ...] = (ApprovalLoop(),)
+
+    async def run(
+        self,
+        run: Steps,
+        task: TaskInput,
+        prepared: Prepared,
+        loops: tuple[Loop, ...] = DELIVERY,
+    ) -> LoopResult:
         """Stops at the first loop that blocks, and returns the last result."""
-        for loop in self.DELIVERY:
-            await run._audit("LOOP_STARTED", loop=loop.name)
+        for loop in loops:
+            if not run.resumed:
+                await run._audit("LOOP_STARTED", loop=loop.name)
             run.start_loop(loop.name, prepared)
             try:
                 result = await loop.run(run, task, prepared)
