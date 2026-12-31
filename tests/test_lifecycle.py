@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(not TEMPORAL, reason="needs the temporal CLI (or
 
 WORKFLOW = "name: minion-verify\non: push\n"
 INNER = "  inner: {image: img, steps: {format: 'true', lint: 'true', unit: 'true'}}\n"
-CONFIG = f"version: 2\nloops:\n{INNER}  pr: {{required_steps: [format, lint, unit]}}\n"
+CONFIG = f"version: 2\nloops:\n{INNER}  pr: {{steps: [format, lint, unit]}}\n"
 
 
 def make_repo(tmp_path, monkeypatch, title="Add is wrong", config=CONFIG, extra=None) -> FakeGitHub:

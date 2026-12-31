@@ -47,10 +47,10 @@ agents:
 
 ci:                               # required: the result that counts
   provider: jenkins               # github-actions | cloudflare-builds | jenkins
-  required_steps: [format, lint, unit]
+  steps: [format, lint, unit]
   job: open-minion                # jenkins only
   # workflow: minion-verify.yml   # github-actions only (the default name)
-  # worker: my-worker             # cloudflare-builds only; no required_steps
+  # worker: my-worker             # cloudflare-builds only; no steps
   # allow_previews: false         # cloudflare-builds only
 
 inner_loop:                       # optional: check and fix before the push
@@ -70,7 +70,7 @@ limits:
 
 | Key in `ci` | GitHub Actions | Cloudflare | Jenkins |
 |---|---|---|---|
-| `required_steps` | Job names | Not used | Stage names |
+| `steps` | Job names | Not used | Stage names |
 | Its own key | `workflow` | `worker`, `allow_previews` | `job` |
 | Pipeline agents cannot edit | `.github/` | `.minion/ci.sh` | `.minion/Jenkinsfile` |
 

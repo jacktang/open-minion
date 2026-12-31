@@ -187,7 +187,7 @@ Minion still needs GitHub for the issue, the branch and the pull request.
 Commit these to its default branch:
 
 1. `.minion/factory.yaml`, with the inner and pr loops (below).
-2. A CI workflow that runs on pushes to `minion/**`, such as `.github/workflows/minion-verify.yml`, with one step for each name in `loops.pr.required_steps`. Copy the one here and adjust the install and check steps.
+2. A CI workflow that runs on pushes to `minion/**`, such as `.github/workflows/minion-verify.yml`, with one step for each name in `loops.pr.steps`. Copy the one here and adjust the install and check steps.
 
 No workflow triggered by `minion/**` branches or their pull requests may get secrets or a write token, because it runs code an agent wrote. Then build the inner loop's image on the worker, holding every dependency, and run as in the demo.
 
@@ -243,7 +243,7 @@ loops:                            # when each check runs, in this order
   pr:                             # required: CI on the pushed commit, the result that counts
     provider: github-actions      # github-actions | cloudflare-builds (see below)
     workflow: minion-verify.yml
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
     auto_fix_rounds: 2            # 0 to 5
   review:                         # always runs
     fix: [high, medium]           # fix: [] reports only

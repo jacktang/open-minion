@@ -89,9 +89,9 @@ class LocalDocker:
 
     def preflight(self, path: Path, base_sha: str, config: PrLoopConfig) -> str | None:
         assert self.inner
-        if not config.required_steps:
-            return "`--local` needs `required_steps`"
-        if missing := [s for s in config.required_steps if s not in self.inner.steps]:
+        if not config.steps:
+            return "`--local` needs `loops.pr.steps`"
+        if missing := [s for s in config.steps if s not in self.inner.steps]:
             return f"the inner loop's steps lack {', '.join(missing)}"
         return self.problem()
 
@@ -99,7 +99,7 @@ class LocalDocker:
         self, path: Path, repo: str, sha: str, branch: str, config: PrLoopConfig
     ) -> VerifyResult:
         assert self.inner  # `preflight` checked it
-        steps = {name: self.inner.steps[name] for name in config.required_steps}
+        steps = {name: self.inner.steps[name] for name in config.steps}
         return self.run(path, sha, branch, steps)
 
     def run(self, path: Path, sha: str, branch: str, steps: dict[str, str]) -> VerifyResult:

@@ -70,9 +70,9 @@ def test_evaluate(steps, expected):
 
 def test_config_rejects_unknown_keys_and_empty_steps():
     with pytest.raises(config.ConfigError):
-        config.parse(LOOPS + "{required_steps: []}")
+        config.parse(LOOPS + "{steps: []}")
     with pytest.raises(config.ConfigError):
-        config.parse(LOOPS + "{required_steps: [unit]}\nextra: 1")
+        config.parse(LOOPS + "{steps: [unit]}\nextra: 1")
 
 
 def test_pr_text_cannot_mention_or_close():

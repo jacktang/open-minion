@@ -60,7 +60,7 @@ Demo layout (its own repository, [open-minion-demo](https://github.com/jacktang/
 firmware/firmware.ino, alarm.h      sketch and pure logic
 tests/unit/                         host tests
 tests/scenarios/                    the agent may add these; flagged in the PR
-.minion/config.yaml                 required_steps: [format, unit, build, sim]
+.minion/config.yaml                 steps: [format, unit, build, sim]
 .minion/sim/                        runner, its tests, smoke scenarios; the agent cannot edit
 .github/workflows/minion-verify.yml the agent cannot edit
 AGENTS.md                           tells the agent the scenario format

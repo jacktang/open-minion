@@ -111,7 +111,7 @@ loops:
 
   pr:                         # required: the result that counts
     provider: github-actions  # github-actions | cloudflare-builds | jenkins
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
     auto_fix_rounds: 2        # was limits.max_repairs
 
   review:
