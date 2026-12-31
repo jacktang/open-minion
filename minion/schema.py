@@ -39,7 +39,7 @@ class PrLoopConfig(Strict):
 
     provider: Literal["github-actions", "cloudflare-builds"] = "github-actions"
     workflow: str = Field(default=DEFAULT_WORKFLOW, pattern=r"^[\w.-]+\.ya?ml$")
-    required_steps: list[str] = []  # steps of the workflow
+    steps: list[str] = []  # names of the steps in the CI workflow
     worker: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
     allow_previews: bool = False  # accept that Cloudflare deploys a Preview of agent code
     auto_fix_rounds: int = Field(default=2, ge=0, le=5)
@@ -54,8 +54,8 @@ class PrLoopConfig(Strict):
             raise ValueError("`workflow` is for github-actions")
         if not cloudflare and (self.worker or self.allow_previews):
             raise ValueError("`worker` and `allow_previews` are for cloudflare-builds")
-        if not self.required_steps and not cloudflare:
-            raise ValueError("`required_steps` must name at least one step")
+        if not self.steps and not cloudflare:
+            raise ValueError("`steps` must name at least one step")
         return self
 
 

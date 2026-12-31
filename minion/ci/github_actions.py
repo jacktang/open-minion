@@ -65,7 +65,7 @@ class GitHubActions:
     def poll(
         self, path: Path, repo: str, sha: str, branch: str, config: PrLoopConfig
     ) -> VerifyResult:
-        return poll(self.gh, repo, config.workflow, config.required_steps, sha, branch)
+        return poll(self.gh, repo, config.workflow, config.steps, sha, branch)
 
     def cancel(self, repo: str, branch: str) -> None:
         self.gh.cancel_runs(repo, branch)

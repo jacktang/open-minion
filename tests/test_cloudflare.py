@@ -171,8 +171,8 @@ def test_a_refused_request_does_not_show_the_account(monkeypatch):
         "{provider: cloudflare-builds}",
         "{provider: cloudflare-builds, worker: ../x}",
         "{provider: cloudflare-builds, worker: w, workflow: other.yml}",
-        "{required_steps: [unit], worker: w}",
-        "{required_steps: [unit], allow_previews: true}",
+        "{steps: [unit], worker: w}",
+        "{steps: [unit], allow_previews: true}",
         "{}",
     ],
 )

@@ -200,7 +200,7 @@ loops:
     steps: {unit: pytest -q}
   pr:
     workflow: minion-verify.yml
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
     auto_fix_rounds: 2
 limits:
   max_cost_usd: 5        # starting guess; tune in the prototype

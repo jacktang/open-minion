@@ -50,7 +50,7 @@ Step 1 can start now. Steps 2 and 3 depend on the probe.
 
 ### Step 1: the interface
 
-- `verify` becomes one block per provider. `workflow` and `required_steps` belong to GitHub Actions and local checks; `worker` belongs to Cloudflare.
+- `verify` becomes one block per provider. `workflow` and `steps` belong to GitHub Actions and local checks; `worker` belongs to Cloudflare.
 - `cancel` takes the repository's config, since Cloudflare needs the Worker's name. `cancel_checks` and `cleanup` name `github-actions` directly today.
 - `run_id` accepts text as well as numbers, so that histories recorded before the change still replay.
 - Error messages stop saying "workflow" and "Actions".

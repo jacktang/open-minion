@@ -14,7 +14,7 @@ loops:
     auto_fix_rounds: {rounds}
     steps: {{unit: "{step}"}}
   pr:
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
     auto_fix_rounds: 3
 """
 # Passes on the base commit and fails on the agent's first, wrong change.
@@ -83,7 +83,7 @@ def test_reads_loops():
     text = v2() + "  review: {fix: [high]}\nagents:\n  review: {skills: [add]}\n"
     parsed = config.parse(text)
     assert parsed.loops.inner.auto_fix_rounds == 2 and parsed.loops.pr.auto_fix_rounds == 3
-    assert parsed.loops.pr.required_steps == ["format", "lint", "unit"]
+    assert parsed.loops.pr.steps == ["format", "lint", "unit"]
     assert parsed.loops.review.fix == ["high"]
     assert config.RepoConfig.model_validate(parsed.model_dump()) == parsed
 
@@ -91,12 +91,12 @@ def test_reads_loops():
 @pytest.mark.parametrize(
     "text, why",
     [
-        ("version: 1\nverify: {required_steps: [unit]}\n", "version"),
-        ("version: 2\nloops: {pr: {required_steps: [unit]}}\n", "loops.inner"),
+        ("version: 1\nverify: {steps: [unit]}\n", "version"),
+        ("version: 2\nloops: {pr: {steps: [unit]}}\n", "loops.inner"),
         ("version: 2\nloops: {inner: {image: i, steps: {u: t}}}\n", "loops.pr"),
         (v2().replace('{unit: "' + ADDS + '"}', "{}"), "loops.inner.steps"),
         (v2() + "  merge: {by: person}\n", "loops.merge"),
-        (v2() + "verify: {required_steps: [unit]}\n", "verify"),
+        (v2() + "verify: {steps: [unit]}\n", "verify"),
         (v2() + "limits: {auto_fix_rounds: 1}\n", "limits.auto_fix_rounds"),
         (v2() + "agents:\n  review: {enabled: false}\n", "agents.review.enabled"),
     ],

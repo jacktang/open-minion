@@ -34,7 +34,7 @@ loops:
   pr:                             # CI on the pushed commit: the result that counts
     provider: github-actions      # github-actions | cloudflare-builds
     workflow: minion-verify.yml
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
     auto_fix_rounds: 2            # 0 to 5
   review:                         # the review agent, on the passing commit
     fix: [high, medium]           # [] reports only

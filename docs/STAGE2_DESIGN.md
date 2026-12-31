@@ -149,7 +149,7 @@ class Verifier(Protocol):
 verify:
   provider: github-actions     # the default, so existing files still work
   workflow: minion-verify.yml
-  required_steps: [format, lint, unit]
+  steps: [format, lint, unit]
 ```
 
 ```yaml
@@ -202,7 +202,7 @@ The worker needs `CLOUDFLARE_ACCOUNT_ID` and a user-owned API token with Workers
 
 ```yaml
 verify:
-  required_steps: [format, lint, unit]
+  steps: [format, lint, unit]
   local:
     image: open-minion-verify
     steps:

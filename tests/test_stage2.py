@@ -106,7 +106,7 @@ def test_local_checks_replace_ci(tmp_path, monkeypatch):
 
     pytest_command = f"{sys.executable} -m pytest -q -p no:cacheprovider"
     local = (
-        "version: 2\nloops:\n  pr: {required_steps: [unit]}\n  inner:\n    image: img\n"
+        "version: 2\nloops:\n  pr: {steps: [unit]}\n  inner:\n    image: img\n"
         f"    steps:\n      unit: {pytest_command}\n"
     )
     fake = make_repo(tmp_path, monkeypatch, config=local)

@@ -22,7 +22,7 @@ def repo(tmp_path):
 
 def config(image="img", **steps):
     steps = steps or {"unit": "grep hello hello.txt"}
-    return InnerLoopConfig(image=image, steps=steps), PrLoopConfig(required_steps=list(steps))
+    return InnerLoopConfig(image=image, steps=steps), PrLoopConfig(steps=list(steps))
 
 
 def poll(repo, wanted):
@@ -52,10 +52,10 @@ def test_preflight_names_what_is_missing(repo):
     inner, verify = config()
     local = localrun.LocalDocker(inner)
     assert local.preflight(repo, "x", verify) is None
-    assert "needs `required_steps`" in local.preflight(
+    assert "needs `loops.pr.steps`" in local.preflight(
         repo, "x", PrLoopConfig(provider="cloudflare-builds", worker="w")
     )
-    verify.required_steps.append("lint")
+    verify.steps.append("lint")
     assert "lack lint" in local.preflight(repo, "x", verify)
 
 

@@ -51,7 +51,7 @@ loops:
   pr:
     provider: github-actions
     workflow: minion-verify.yml
-    required_steps: [format, lint, unit]
+    steps: [format, lint, unit]
   review:
     fix: [high, medium]
 
@@ -81,7 +81,7 @@ Only `version`, `loops.inner` and `loops.pr` are required.
 | `loops.inner.image`, `.steps` | | The Docker image and the checks run before the first push, also by `minion run --local` |
 | `loops.pr.provider` | `github-actions` | `github-actions` or `cloudflare-builds` |
 | `loops.pr.workflow` | `minion-verify.yml` | GitHub Actions workflow |
-| `loops.pr.required_steps` | | Steps that must pass |
+| `loops.pr.steps` | | Names of the CI steps that must pass |
 | `loops.inner.auto_fix_rounds`, `loops.pr.auto_fix_rounds` | `2` | 0 to 5 |
 | `loops.review.fix` | `[high, medium]` | Which findings get fixed |
 | `loops.review.rules_dir` | `.minion/review` | Project review rules |
