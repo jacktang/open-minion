@@ -23,7 +23,7 @@ class AddressWorkflow(Steps):
 
     @workflow.run
     async def run(self, task: AddressInput, poll_seconds: float, start_timeout: float) -> Outcome:
-        self.task_id = task.task_id
+        self.task_id, self.repo, self.issue = task.task_id, task.repo, task.issue
         self.poll_seconds, self.start_timeout = poll_seconds, start_timeout
         self.branch = ""
         try:
@@ -56,6 +56,7 @@ class AddressWorkflow(Steps):
         self.deadline = workflow.now() + timedelta(minutes=prepared.config.limits.max_minutes)
         if not found.comments:
             return "COMPLETED", "no comments to address"
+        await self._load_spent(prepared)
         self.branch = prepared.branch
         listed = "\n\n".join(
             f"From {c.author}" + (f" on {c.path}:{c.line}" if c.path else "") + f":\n{c.body}"
@@ -97,7 +98,9 @@ class AddressWorkflow(Steps):
             return "COMPLETED", "replied without a change"
         await self._audit("PUSHED", sha=made.sha, branch=prepared.branch)
         self.flagged.update(made.flagged)
+        self.start_loop("pr", prepared)
         failed = await until_green(self, task, prepared, made, request)
+        self.end_loop()
         if failed:
             raise Blocked(
                 f"checks fail after the change, so the branch was put back: {failed.run_url}"
@@ -106,5 +109,7 @@ class AddressWorkflow(Steps):
         if self.flagged:
             listed = ", ".join(pr_text.code(p) for p in sorted(self.flagged))
             text += f"\n\nReview these first, tests, build or agent settings changed: {listed}"
+        spent = float(self.spent_before + self.cost)
+        text += f"\n\nCost: ${float(self.cost):.4f}; this issue so far: ${spent:.4f}"
         await self._git(act.reply, task, found.comments, text)
         return "COMPLETED", "comments addressed"

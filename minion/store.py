@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -19,9 +20,10 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS checks (
     task_id VARCHAR, attempt INTEGER, step VARCHAR, status VARCHAR, commit_sha VARCHAR,
     run_url VARCHAR, log_path VARCHAR, PRIMARY KEY (task_id, attempt, step));
-CREATE TABLE IF NOT EXISTS usage (
-    task_id VARCHAR, run VARCHAR, model VARCHAR, input_tokens BIGINT, output_tokens BIGINT,
-    cost_usd DOUBLE, PRIMARY KEY (task_id, run));
+CREATE TABLE IF NOT EXISTS ledger (
+    task_id VARCHAR, run VARCHAR, repo VARCHAR, issue BIGINT, loop VARCHAR, role VARCHAR,
+    model VARCHAR, input_tokens BIGINT, output_tokens BIGINT, cost_usd DOUBLE, ts TIMESTAMP,
+    PRIMARY KEY (task_id, run));
 CREATE TABLE IF NOT EXISTS findings (
     task_id VARCHAR, round INTEGER, seq INTEGER, source VARCHAR, severity VARCHAR,
     path VARCHAR, line INTEGER, title VARCHAR, outcome VARCHAR, PRIMARY KEY (task_id, round, seq));
@@ -101,8 +103,18 @@ class Store:
             [task_id, round, seq, f.source, f.severity, f.path, f.line, f.title, f.outcome],
         )
 
-    def usage(self, task_id, run, model, input_tokens, output_tokens, cost_usd) -> None:
+    def spend(self, s) -> None:
         self.write(
-            "INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?)",
-            [task_id, run, model, input_tokens, output_tokens, cost_usd],
+            "INSERT OR REPLACE INTO ledger VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                *[s.task_id, s.run, s.repo, s.issue, s.loop, s.role, s.model],
+                *[s.input_tokens, s.output_tokens, s.cost_usd],
+                datetime.now(UTC).replace(tzinfo=None),
+            ],
         )
+
+    def spent_on_issue(self, repo: str, issue: int, task_id: str) -> float:
+        """What the other tasks on this issue cost."""
+        sql = "SELECT sum(cost_usd) AS c FROM ledger WHERE repo = ? AND issue = ? AND task_id != ?"
+        rows = self.query(sql, [repo, issue, task_id])
+        return (rows[0]["c"] or 0.0) if rows else 0.0

@@ -2,7 +2,7 @@
 
 import re
 
-from ..schema import Change, Commit, Plan, ReviewFinding, TaskInput, VerifyResult
+from ..schema import Change, Commit, Plan, ReviewFinding, Spend, TaskInput, VerifyResult
 
 _CLOSING = re.compile(
     r"(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:?\s+)(?=\S*(?:#\d|/issues/\d|\bGH-\d))"
@@ -30,6 +30,24 @@ def comment(task: TaskInput, number: int, f: ReviewFinding) -> str:
     if f.outcome == "fixed":
         lines += ["", f"Fixed in {f.fixed_in}."]
     return "\n".join([*lines, "", f"<!-- open-minion-finding:{task.task_id}:{number} -->"])
+
+
+def cost(ledger: list[Spend], spent_before: float, issue_usd: float) -> str:
+    """This task's model cost. A copy for readers: the ledger on the worker is the record."""
+    rows: dict[tuple[str, str, str], float | None] = {}
+    for s in ledger:
+        key = (s.loop or "-", s.role, s.model)
+        old = rows.get(key, 0.0)
+        rows[key] = None if old is None or s.cost_usd is None else old + s.cost_usd
+    total = sum(s.cost_usd or 0 for s in ledger)
+    lines = ["## Cost", "", "| Loop | Agent | Model | USD |", "|---|---|---|---|"]
+    for (loop, role, model), usd in rows.items():
+        lines.append(
+            f"| {loop} | {role} | {code(model)} | {'?' if usd is None else f'{usd:.4f}'} |"
+        )
+    lines += [f"| **Total** | | | {total:.4f} |", ""]
+    lines.append(f"All runs on this issue: ${spent_before + total:.4f} of ${issue_usd:g}")
+    return "\n".join(lines)
 
 
 def body(

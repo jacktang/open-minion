@@ -77,6 +77,7 @@ There are two processes of our own: the CLI and one worker. The CLI talks to Tem
 | `minion plan TASK_ID` | Show the plan |
 | `minion approve TASK_ID` / `reject TASK_ID --reason` | Decide on a plan |
 | `minion cancel TASK_ID` | Stop the task and cancel its workflow runs |
+| `minion bill` | Model cost by issue, task, loop and agent |
 | `minion stats` | Outcomes, merge rate, cost |
 
 `--plan` waits for approval before any code changes. `--investigate` returns a written report and opens no PR.
@@ -185,7 +186,7 @@ The split follows Uber's factory building blocks ([architecture reference](uber_
 | Item | Where | Used by | In the MVP |
 |---|---|---|---|
 | Validation config | `.minion/factory.yaml`, `.github/workflows/minion-verify.yml` | Workflow | Yes |
-| Task limits (cost, time, auto-fix rounds) | `.minion/factory.yaml` | Workflow | Yes. No project-wide budget |
+| Task limits (cost, time, auto-fix rounds) | `.minion/factory.yaml` | Workflow | Yes. Budgets per task and issue; no project-wide budget yet |
 | Instructions | `AGENTS.md` | All agents | Yes |
 | Models and agent settings | `.minion/factory.yaml` | Workflow | Stage 2 |
 | Review rules | `.minion/review/*.md` | Review agent | Stage 2 |
@@ -203,8 +204,10 @@ loops:
     steps: [format, lint, unit]
     auto_fix_rounds: 2
 limits:
-  max_cost_usd: 5        # starting guess; tune in the prototype
-  max_minutes: 45
+  max_minutes: 90
+budget:
+  task_usd: 5            # starting guess; tune in the prototype
+  issue_usd: 10
 ```
 
 Rules for factory config:
@@ -312,7 +315,7 @@ Temporal holds workflow state. DuckDB holds the records used by the CLI after an
 | `tasks` | id, issue_url, base_sha, mode, state, reason, pr_url, pr_outcome, created_by, timestamps |
 | `events` | task_id, seq, type, actor, payload, at |
 | `checks` | task_id, attempt, step, status, commit_sha, run_url, log_path |
-| `usage` | task_id, run, model, input_tokens, output_tokens, cost_usd |
+| `ledger` | task_id, run, repo, issue, loop, role, model, input_tokens, output_tokens, cost_usd, ts |
 
 Logs are files under `~/.minion/artifacts/{task_id}/`.
 

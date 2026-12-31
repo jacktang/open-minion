@@ -92,6 +92,13 @@ def push_commit(task: TaskInput, prepared: Prepared, sha: str) -> None:
 
 @activity.defn
 @blocking
+def reset_checkout(prepared: Prepared, sha: str) -> None:
+    """Drops what an agent wrote but did not finish. `sha` is the last commit."""
+    checkout.restore(Path(prepared.checkout), sha, "Restore the last commit")
+
+
+@activity.defn
+@blocking
 def restore_and_push(task: TaskInput, prepared: Prepared, good_sha: str, message: str) -> str:
     path = Path(prepared.checkout)
     sha = checkout.restore(path, good_sha, message)

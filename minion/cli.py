@@ -187,7 +187,7 @@ def status(task_id: str) -> None:
         if task[key]:
             typer.echo(f"{key}: {task[key]}")
     store = _store()
-    cost = store.query("SELECT sum(cost_usd) AS c FROM usage WHERE task_id = ?", [task_id])
+    cost = store.query("SELECT sum(cost_usd) AS c FROM ledger WHERE task_id = ?", [task_id])
     typer.echo(f"cost_usd: {(cost[0]['c'] or 0):.4f}")
     if task["state"] not in TERMINAL:
         _warn_if_closed(task)
@@ -288,6 +288,46 @@ def cancel(task_id: str) -> None:
 
 
 @app.command()
+def bill(
+    repo: str = typer.Option("", help="owner/name"),
+    issue: int = typer.Option(0, help="Issue number"),
+    pr: int = typer.Option(0, help="Pull request number"),
+    month: str = typer.Option("", help="YYYY-MM, in UTC"),
+) -> None:
+    """Model cost from the ledger, by issue, task, loop and agent."""
+    wanted = [
+        ("l.repo = ?", repo),
+        ("l.issue = ?", issue),
+        ("ends_with(t.pr_url, ?)", f"/pull/{pr}" if pr else ""),
+        ("strftime(l.ts, '%Y-%m') = ?", month),
+    ]
+    used = [(sql, value) for sql, value in wanted if value]
+    where = f"WHERE {' AND '.join(sql for sql, _ in used)}" if used else ""
+    rows = _store().query(
+        "SELECT l.repo, l.issue, l.task_id, l.loop, l.role, l.model,"
+        " sum(l.input_tokens) AS input, sum(l.output_tokens) AS output,"
+        " sum(l.cost_usd) AS cost, count(*) - count(l.cost_usd) AS unpriced"
+        f" FROM ledger l LEFT JOIN tasks t ON t.id = l.task_id {where}"
+        " GROUP BY ALL ORDER BY min(l.ts)",
+        [value for _, value in used],
+    )
+    if not rows:
+        typer.echo("nothing on the ledger for that")
+        return
+    line = "{:<28} {:<28} {:<7} {:<12} {:<24} {:>9} {:>8} {:>9}"
+    names = ["issue", "task", "loop", "agent", "model", "input", "output", "cost_usd"]
+    typer.echo(line.format(*names))
+    for r in rows:
+        cost = "?" if r["unpriced"] else f"{r['cost']:.4f}"
+        issue_name = f"{r['repo']}#{r['issue']}"
+        fields = [issue_name, r["task_id"], r["loop"] or "-", r["role"], r["model"]]
+        typer.echo(line.format(*fields, r["input"], r["output"], cost))
+    typer.echo(f"total cost_usd: {sum(r['cost'] or 0 for r in rows):.4f}")
+    if unpriced := sum(r["unpriced"] for r in rows):
+        typer.echo(f"{unpriced} runs had no price and are not in the total")
+
+
+@app.command()
 def stats() -> None:
     """Outcomes, merge rate and cost. Merge state is read from GitHub."""
     from .scm.github import GitHub
@@ -296,7 +336,7 @@ def stats() -> None:
     rows = store.query("SELECT state, count(*) AS n FROM tasks GROUP BY state ORDER BY n DESC")
     for row in rows:
         typer.echo(f"{row['state']:<18} {row['n']}")
-    total = store.query("SELECT sum(cost_usd) AS c FROM usage")
+    total = store.query("SELECT sum(cost_usd) AS c FROM ledger")
     cost = total[0]["c"] if total and total[0]["c"] else 0
     typer.echo(f"total cost_usd: {cost:.4f}")
     prs = store.query("SELECT DISTINCT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")

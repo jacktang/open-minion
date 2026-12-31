@@ -55,7 +55,8 @@ loops:
   review:
     fix: [high, medium]
 
-limits: {max_cost_usd: 5, max_minutes: 45}
+budget: {task_usd: 5, issue_usd: 10}
+limits: {max_minutes: 90}
 ```
 
 ## 3. Keys
@@ -85,7 +86,11 @@ Only `version`, `loops.inner` and `loops.pr` are required.
 | `loops.inner.auto_fix_rounds`, `loops.pr.auto_fix_rounds` | `2` | 0 to 5 |
 | `loops.review.fix` | `[high, medium]` | Which findings get fixed |
 | `loops.review.rules_dir` | `.minion/review` | Project review rules |
-| `limits.max_cost_usd`, `.max_minutes` | `5`, `45` | Per task |
+| `loops.inner.max_minutes` | `15` | Then the change is pushed anyway |
+| `loops.pr.max_minutes` | `45` | Then the task is blocked |
+| `loops.review.max_minutes` | `15` | Then the findings are left for a person |
+| `budget.task_usd`, `.issue_usd` | `5`, `10` | Model cost of one run, and of every run for an issue. A monthly budget is not built |
+| `limits.max_minutes` | `90` | The whole task, apart from waiting for plan approval |
 
 Roles are `plan`, `investigate`, `code`, `test` and `review`; `default` takes `model` and `skills`. See [Loops](LOOPS_DESIGN.md).
 

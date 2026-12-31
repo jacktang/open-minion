@@ -33,6 +33,7 @@ async def auto_fix(
     """
     while True:
         run.attempt += 1
+        run.latest = made
         result = await check(made.sha)
         if result.state == "passed" or not spend():
             return made, result

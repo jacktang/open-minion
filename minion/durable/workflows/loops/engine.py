@@ -2,7 +2,7 @@
 
 from temporalio import workflow
 
-from ..steps import Steps
+from ..steps import LoopTimeout, Steps
 from .base import Loop, LoopResult
 from .inner import InnerLoop
 from .pr import PullRequestLoop
@@ -22,7 +22,13 @@ class LoopEngine:
         """Stops at the first loop that blocks, and returns the last result."""
         for loop in self.DELIVERY:
             await run._audit("LOOP_STARTED", loop=loop.name)
-            result = await loop.run(run, task, prepared)
+            run.start_loop(loop.name, prepared)
+            try:
+                result = await loop.run(run, task, prepared)
+            except LoopTimeout as exc:
+                result = LoopResult(outcome="blocked", detail=str(exc))
+            finally:
+                run.end_loop()
             await run._audit("LOOP_ENDED", loop=loop.name, **result.model_dump())
             if result.outcome == "blocked":
                 break

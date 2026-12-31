@@ -184,7 +184,7 @@ def test_a_task_uses_the_repositorys_model(tmp_path, monkeypatch):
         assert outcome.state == "COMPLETED", outcome.reason
         assert ModelServer.calls == [("/v1/chat/completions", "Bearer stub-secret", "stub-model")]
         assert outcome.cost_usd == pytest.approx(0.007)
-        [row] = store().query("SELECT model FROM usage WHERE task_id = ?", [task.task_id])
+        [row] = store().query("SELECT model FROM ledger WHERE task_id = ?", [task.task_id])
         assert row["model"] == "stub-model"
         history = await handle.fetch_history()
         assert "stub-secret" not in history.to_json()
