@@ -1,7 +1,6 @@
 import os
 
 import pytest
-from pydantic import ValidationError
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
@@ -12,7 +11,6 @@ from minion.agents.capabilities import PROTECTED, WRITE_TOOLS, TaskCheckout
 from minion.ci import github_actions as verify
 from minion.cli import load_env, parse_issue_url
 from minion.factory import config
-from minion.schema import Limits
 from minion.scm import checkout
 from minion.scm import pr_text as pr
 
@@ -26,7 +24,7 @@ def repo(tmp_path):
     return tmp_path, checkout.git(tmp_path, "rev-parse", "HEAD").strip()
 
 
-INNER = "local: {image: i, steps: {unit: 'true'}}"
+LOOPS = "version: 2\nloops:\n  inner: {image: i, steps: {unit: 'true'}}\n  pr: "
 
 
 def test_commit_includes_new_files_and_flags_tests(repo):
@@ -72,9 +70,9 @@ def test_evaluate(steps, expected):
 
 def test_config_rejects_unknown_keys_and_empty_steps():
     with pytest.raises(config.ConfigError):
-        config.parse(f"version: 1\nverify: {{required_steps: [], {INNER}}}")
+        config.parse(LOOPS + "{required_steps: []}")
     with pytest.raises(config.ConfigError):
-        config.parse(f"version: 1\nverify: {{required_steps: [unit], {INNER}}}\nextra: 1")
+        config.parse(LOOPS + "{required_steps: [unit]}\nextra: 1")
 
 
 def test_pr_text_cannot_mention_or_close():
@@ -158,11 +156,3 @@ def test_env_file_fills_gaps_but_does_not_override(tmp_path, monkeypatch):
     load_env()
     assert os.environ["MINION_TEST_FROM_FILE"] == "file"
     assert os.environ["MINION_TEST_SET"] == "shell"
-
-
-def test_the_old_name_max_repairs_is_still_read():
-    assert Limits.model_validate({"max_repairs": 4}).auto_fix_rounds == 4
-    assert Limits.model_validate({"auto_fix_rounds": 3}).auto_fix_rounds == 3
-    assert Limits(auto_fix_rounds=1).model_dump()["auto_fix_rounds"] == 1
-    with pytest.raises(ValidationError):
-        Limits.model_validate({"auto_fix_rounds": 1, "max_repairs": 2})

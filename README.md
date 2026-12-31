@@ -203,7 +203,7 @@ No workflow triggered by `minion/**` branches or their pull requests may get sec
 
 ## Factory config
 
-`.minion/factory.yaml` in the repository Minion works on sets its models, agents, checks and limits. It is read from the base commit, so merge a change to the default branch first. Unknown keys are rejected: upgrade the worker first, and finish or cancel open tasks before upgrading. A `.minion/config.yaml` is still read when there is no `factory.yaml`.
+`.minion/factory.yaml` in the repository Minion works on sets its models, agents, checks and limits. It is read from the base commit, so merge a change to the default branch first. Unknown keys are rejected: upgrade the worker first, and finish or cancel open tasks before upgrading.
 
 ```yaml
 version: 2
@@ -253,8 +253,6 @@ limits: {max_cost_usd: 5, max_minutes: 45}
 ```
 
 The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The change is then pushed even if checks still fail, and CI decides.
-
-**Version 1 files are still read.** They have `verify` in place of `loops.pr`, `verify.local` as the required inner loop, `limits.auto_fix_rounds` for the pr loop, and `agents.review.enabled`, so review is optional there.
 
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`. `review` takes `model` and `skills`; its `fix` and `rules_dir` are in `loops.review`. An agent with no model anywhere uses the worker's `MINION_MODEL`.
 

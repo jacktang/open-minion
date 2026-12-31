@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from ..schema import Check, InnerConfig, VerifyConfig, VerifyResult
+from ..schema import Check, InnerLoopConfig, PrLoopConfig, VerifyResult
 from ..scm import checkout
 
 STEP_SECONDS = 900
@@ -71,7 +71,9 @@ def _docker(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
 
 
 class LocalDocker:
-    def __init__(self, inner: InnerConfig | None = None, beat: Callable[[], None] = lambda: None):
+    def __init__(
+        self, inner: InnerLoopConfig | None = None, beat: Callable[[], None] = lambda: None
+    ):
         self.inner = inner  # needed to run anything, not to cancel
         self.beat = beat  # called while a step runs, so that a cancel can reach it
 
@@ -85,7 +87,7 @@ class LocalDocker:
             return f"the image {self.inner.image} is not on the worker; build or pull it there"
         return None
 
-    def preflight(self, path: Path, base_sha: str, config: VerifyConfig) -> str | None:
+    def preflight(self, path: Path, base_sha: str, config: PrLoopConfig) -> str | None:
         assert self.inner
         if not config.required_steps:
             return "`--local` needs `required_steps`"
@@ -94,7 +96,7 @@ class LocalDocker:
         return self.problem()
 
     def poll(
-        self, path: Path, repo: str, sha: str, branch: str, config: VerifyConfig
+        self, path: Path, repo: str, sha: str, branch: str, config: PrLoopConfig
     ) -> VerifyResult:
         assert self.inner  # `preflight` checked it
         steps = {name: self.inner.steps[name] for name in config.required_steps}

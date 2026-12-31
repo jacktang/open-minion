@@ -29,7 +29,7 @@ models:
 
 
 def test_agents_refer_to_models():
-    agents = "agents:\n  default: {model: flash}\n  review: {model: opus, enabled: true}\n"
+    agents = "agents:\n  default: {model: flash}\n  review: {model: opus}\n"
     parsed = config.parse(CONFIG + MODELS + agents)
     assert parsed.model_name("code") == "flash" and parsed.model_name("review") == "opus"
     assert config.parse(CONFIG).model_name("code") is None  # the worker's MINION_MODEL
@@ -44,7 +44,7 @@ def test_agents_refer_to_models():
         "skills_dir: docs/skills\n",
         "skills_dir: .minion/../..\n",
         "instructions: ../secrets\n",
-        "agents:\n  review: {rules_dir: /etc}\n",
+        "  review: {rules_dir: /etc}\n",  # under loops, where CONFIG ends
         "agents:\n  code: {skills: ['../../x']}\n",
         "agents:\n  code: {skills: [Add_Numbers]}\n",
         "review: {enabled: true}\n",
@@ -118,11 +118,8 @@ def test_no_key_means_no_key_is_sent(monkeypatch):
     assert model.client.api_key == "no-key"
 
 
-def test_old_file_name_still_works(tmp_path, monkeypatch):
-    files = {".minion/config.yaml": CONFIG}
-    monkeypatch.setattr(config.checkout, "read_at", lambda path, sha, name: files.get(name))
-    assert config.load(tmp_path, "sha", "main").verify.required_steps
-    files.clear()
+def test_missing_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(config.checkout, "read_at", lambda path, sha, name: None)
     with pytest.raises(config.ConfigError, match="factory.yaml is missing"):
         config.load(tmp_path, "sha", "main")
 

@@ -14,9 +14,9 @@ from .test_lifecycle import make_repo, store
 from .test_lifecycle import pytestmark as needs_temporal
 from .test_stage2 import run
 
-INNER = "local: {image: i, steps: {unit: 'true'}}"
-YAML = f"version: 1\nverify: {{provider: cloudflare-builds, worker: my-worker, {INNER}}}\n"
-VERIFY = config.parse(YAML).verify
+LOOPS = "version: 2\nloops:\n  inner: {image: i, steps: {unit: 'true'}}\n  pr: "
+YAML = LOOPS + "{provider: cloudflare-builds, worker: my-worker}\n"
+VERIFY = config.parse(YAML).loops.pr
 SETTINGS = {
     "production_settings": {"build_command": "bash .minion/ci.sh"},
     "previews_base_config": {"build_command": "bash .minion/ci.sh", "deploy_command": "true"},
@@ -178,7 +178,7 @@ def test_a_refused_request_does_not_show_the_account(monkeypatch):
 )
 def test_rejects(verify):
     with pytest.raises(config.ConfigError):
-        config.parse(f"version: 1\nverify: {verify[:-1]}, {INNER}}}\n")
+        config.parse(f"{LOOPS}{verify}\n")
 
 
 def test_the_config_survives_a_round_trip():
@@ -214,6 +214,7 @@ def test_a_task_is_verified_and_auto_fixed(tmp_path, monkeypatch):
             " WHERE task_id = ? AND step = 'cloudflare-build' ORDER BY attempt",
             [task.task_id],
         )
-        assert [r["status"] for r in rows] == ["PASS", "FAIL", "PASS"]
+        # The last build is of the commit that fixes what review found.
+        assert [r["status"] for r in rows] == ["PASS", "FAIL", "PASS", "PASS"]
 
     run(fake_github, check)

@@ -53,7 +53,7 @@ SEVERITIES = (
 
 
 reviewer = Agent(
-    default_model(SETTINGS.review_model),
+    default_model(SETTINGS.model),
     name="minion_reviewer",
     output_type=Findings,
     instructions=INSTRUCTIONS

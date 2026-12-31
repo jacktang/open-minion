@@ -9,7 +9,7 @@ from minion import settings
 from . import scripted
 from .test_lifecycle import CONFIG, make_repo, pytestmark, scenario, store  # noqa: F401
 
-REVIEW = CONFIG + "agents:\n  review: {enabled: true}\n"
+REVIEW = CONFIG
 TESTS = CONFIG + "agents:\n  test: {enabled: true}\n"
 RULES = {".minion/review/rules.md": "- Name every number.\n"}
 
@@ -106,7 +106,7 @@ def test_local_checks_replace_ci(tmp_path, monkeypatch):
 
     pytest_command = f"{sys.executable} -m pytest -q -p no:cacheprovider"
     local = (
-        "version: 1\nverify:\n  required_steps: [unit]\n  local:\n    image: img\n"
+        "version: 2\nloops:\n  pr: {required_steps: [unit]}\n  inner:\n    image: img\n"
         f"    steps:\n      unit: {pytest_command}\n"
     )
     fake = make_repo(tmp_path, monkeypatch, config=local)
@@ -127,7 +127,7 @@ def skill(name: str, description: str) -> str:
 def test_each_agent_is_offered_its_own_skills(tmp_path, monkeypatch):
     agents = (
         "agents:\n  plan: {skills: [plans]}\n  code: {skills: [add-numbers]}\n"
-        "  test: {enabled: true}\n  review: {enabled: true, skills: [add-numbers]}\n"
+        "  test: {enabled: true}\n  review: {skills: [add-numbers]}\n"
     )
     skills = {
         ".minion/skills/add-numbers/SKILL.md": skill("add-numbers", "When changing add"),

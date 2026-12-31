@@ -5,7 +5,6 @@ from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
-    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -24,7 +23,7 @@ class Strict(BaseModel):
 Severity = Literal["high", "medium", "low"]
 
 
-class InnerConfig(Strict):
+class InnerLoopConfig(Strict):
     """The inner loop: checks run in Docker on the worker before the first push."""
 
     image: str = Field(pattern=r"^[\w][\w./:@-]*$")
@@ -35,12 +34,15 @@ class InnerConfig(Strict):
 DEFAULT_WORKFLOW = "minion-verify.yml"
 
 
-class VerifyConfig(Strict):
+class PrLoopConfig(Strict):
+    """The pr loop: CI on the pushed commit, the result that counts."""
+
     provider: Literal["github-actions", "cloudflare-builds"] = "github-actions"
     workflow: str = Field(default=DEFAULT_WORKFLOW, pattern=r"^[\w.-]+\.ya?ml$")
     required_steps: list[str] = []  # steps of the workflow
     worker: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")
     allow_previews: bool = False  # accept that Cloudflare deploys a Preview of agent code
+    auto_fix_rounds: int = Field(default=2, ge=0, le=5)
 
     # Checks must accept what `model_dump` gives: the config travels through Temporal.
     @model_validator(mode="after")
@@ -60,13 +62,6 @@ class VerifyConfig(Strict):
 class Limits(Strict):
     max_cost_usd: float = Field(default=5, gt=0)
     max_minutes: int = Field(default=45, gt=0)
-    # `max_repairs` is the old name, still read from existing files.
-    auto_fix_rounds: int = Field(
-        default=2,
-        ge=0,
-        le=5,
-        validation_alias=AliasChoices("auto_fix_rounds", "max_repairs"),
-    )
 
 
 DEFAULT_TEST_PATHS = [
@@ -159,12 +154,6 @@ class TestAgent(Agent):
     paths: list[str] = Field(default=DEFAULT_TEST_PATHS, min_length=1)
 
 
-class ReviewAgent(Agent):
-    enabled: bool = False
-    fix: list[Severity] = ["high", "medium"]
-    rules_dir: MinionPath = ".minion/review"
-
-
 class DefaultAgent(Strict):
     model: str | None = None
     skills: list[SkillRef] = []  # for every agent
@@ -180,19 +169,31 @@ class Agents(Strict):
     investigate: Agent = Agent()
     code: Agent = Agent()
     test: TestAgent = TestAgent()
-    review: ReviewAgent = ReviewAgent()
+    review: Agent = Agent()
+
+
+class ReviewLoopConfig(Strict):
+    fix: list[Severity] = ["high", "medium"]  # [] reports only
+    rules_dir: MinionPath = ".minion/review"
+
+
+class Loops(Strict):
+    """The loops every change goes through. `agents` says who does the work."""
+
+    inner: InnerLoopConfig
+    pr: PrLoopConfig
+    review: ReviewLoopConfig = ReviewLoopConfig()
 
 
 class RepoConfig(Strict):
-    version: Literal[1, 2]
+    version: Literal[2]
     defaults: bool = True  # give each agent Minion's skill for its role
     team: MinionPath | TeamRepo = ".minion/team"
     skills_dir: MinionPath = ".minion/skills"
     instructions: RepoPath = "AGENTS.md"
     models: dict[Name, ModelDef] = {}
     agents: Agents = Agents()
-    inner: InnerConfig
-    verify: VerifyConfig  # the pr loop's checks
+    loops: Loops
     limits: Limits = Limits()
 
     @model_validator(mode="after")
@@ -227,8 +228,7 @@ class RepoConfig(Strict):
         return [ref for ref in found if ref not in agent.without]
 
     def active_roles(self) -> list[Role]:
-        off = {r for r in ("test", "review") if not getattr(self.agents, r).enabled}
-        return [r for r in ROLES if r not in off]
+        return [r for r in ROLES if r != "test" or self.agents.test.enabled]
 
     def model_name(self, role: Role) -> str | None:
         """The model of an agent, or None for the worker's MINION_MODEL."""

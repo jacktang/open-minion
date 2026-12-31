@@ -1,6 +1,6 @@
 # Factory config design
 
-Status: built. `verify.provider: cloudflare-builds` has not been run against a Cloudflare account. Not yet tried with a real model or a real team repository on GitHub.
+Status: built. `loops.pr.provider: cloudflare-builds` has not been run against a Cloudflare account. Not yet tried with a real model or a real team repository on GitHub.
 
 ## 1. One config file
 
@@ -19,7 +19,7 @@ Status: built. `verify.provider: cloudflare-builds` has not been run against a C
 ## 2. Example
 
 ```yaml
-version: 1
+version: 2
 defaults: true                    # each agent gets Minion's skills for its role
 team: .minion/team                # or {repo: jacktang/team-factory, ref: v1.2.0, path: .}
 skills_dir: .minion/skills        # project skills
@@ -42,23 +42,29 @@ agents:
   investigate: {}
   code:        {skills: [add-a-sensor, team:code-style]}
   test:        {enabled: false}
-  review:      {enabled: true, model: opus, skills: [team:code-review], without: [minion:code-review]}
+  review:      {model: opus, skills: [team:code-review], without: [minion:code-review]}
 
-verify:
-  provider: github-actions
-  workflow: minion-verify.yml
-  required_steps: [format, lint, unit]
+loops:
+  inner:
+    image: my-verify-image
+    steps: {format: ruff format --check ., unit: pytest -q}
+  pr:
+    provider: github-actions
+    workflow: minion-verify.yml
+    required_steps: [format, lint, unit]
+  review:
+    fix: [high, medium]
 
-limits: {max_cost_usd: 5, max_minutes: 45, auto_fix_rounds: 2}
+limits: {max_cost_usd: 5, max_minutes: 45}
 ```
 
 ## 3. Keys
 
-Only `version` and `verify` are required.
+Only `version`, `loops.inner` and `loops.pr` are required.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `version` | | `1` |
+| `version` | | `2` |
 | `defaults` | `true` | Give each agent Minion's skills for its role |
 | `team` | `.minion/team` | Team folder, or a GitHub repo |
 | `skills_dir` | `.minion/skills` | Project skills, under `.minion/` |
@@ -72,15 +78,16 @@ Only `version` and `verify` are required.
 | `agents.ROLE.skills` | `[]` | Added to `agents.default.skills` |
 | `agents.ROLE.without` | `[]` | Skills to drop |
 | `agents.test.enabled`, `.paths` | `false`, common test paths | The test agent and the only files it may change |
-| `agents.review.enabled`, `.fix` | `false`, `[high, medium]` | The review agent and which findings get fixed |
-| `agents.review.rules_dir` | `.minion/review` | Project review rules |
-| `verify.provider` | `github-actions` | `github-actions` or `cloudflare-builds` |
-| `verify.workflow` | `minion-verify.yml` | GitHub Actions workflow |
-| `verify.required_steps` | | Steps that must pass |
-| `verify.local` | required | `{image, steps, auto_fix_rounds}`: the inner loop, also used by `minion run --local`. Version 2 says `loops.inner`; see [Loops](LOOPS_DESIGN.md) |
-| `limits.max_cost_usd`, `.max_minutes`, `.auto_fix_rounds` | `5`, `45`, `2` | Per task; auto-fix rounds 0 to 5. The old name `max_repairs` is still read |
+| `loops.inner.image`, `.steps` | | The Docker image and the checks run before the first push, also by `minion run --local` |
+| `loops.pr.provider` | `github-actions` | `github-actions` or `cloudflare-builds` |
+| `loops.pr.workflow` | `minion-verify.yml` | GitHub Actions workflow |
+| `loops.pr.required_steps` | | Steps that must pass |
+| `loops.inner.auto_fix_rounds`, `loops.pr.auto_fix_rounds` | `2` | 0 to 5 |
+| `loops.review.fix` | `[high, medium]` | Which findings get fixed |
+| `loops.review.rules_dir` | `.minion/review` | Project review rules |
+| `limits.max_cost_usd`, `.max_minutes` | `5`, `45` | Per task |
 
-Roles are `plan`, `investigate`, `code`, `test` and `review`; `default` takes `model` and `skills`.
+Roles are `plan`, `investigate`, `code`, `test` and `review`; `default` takes `model` and `skills`. See [Loops](LOOPS_DESIGN.md).
 
 ## 4. Skills
 
@@ -136,5 +143,4 @@ team: {repo: jacktang/team-factory, ref: v1.2.0, path: .}      # or a GitHub rep
 
 - `defaults` is `true` when left out, so after the upgrade existing projects get Minion's skills. Set `defaults: false` to keep today's behaviour.
 - Upgrading the worker can change Minion's skills.
-- `.minion/config.yaml` is still read when there is no `factory.yaml`.
 - Finish or cancel open tasks before upgrading a worker.

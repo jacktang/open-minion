@@ -1,4 +1,4 @@
-"""The inner loop, on the whole workflow, and the version 2 config that names it."""
+"""The inner loop, on the whole workflow, and the `loops` config."""
 
 import pytest
 
@@ -51,7 +51,6 @@ def test_fixes_before_the_first_push(tmp_path, monkeypatch):
         # CI never saw the broken commit.
         assert {r[2] for r in rows if r[1] == "unit"} == {"PASS"}
 
-    # The review loop is required in version 2.
     run(fake, check)
 
 
@@ -80,27 +79,26 @@ def test_does_not_fix_what_the_change_did_not_cause(tmp_path, monkeypatch, step)
     run(fake, check)
 
 
-def test_version_2_reads_loops():
+def test_reads_loops():
     text = v2() + "  review: {fix: [high]}\nagents:\n  review: {skills: [add]}\n"
     parsed = config.parse(text)
-    assert parsed.inner.auto_fix_rounds == 2 and parsed.limits.auto_fix_rounds == 3
-    assert parsed.verify.required_steps == ["format", "lint", "unit"]
-    assert parsed.agents.review.enabled and parsed.agents.review.fix == ["high"]
+    assert parsed.loops.inner.auto_fix_rounds == 2 and parsed.loops.pr.auto_fix_rounds == 3
+    assert parsed.loops.pr.required_steps == ["format", "lint", "unit"]
+    assert parsed.loops.review.fix == ["high"]
     assert config.RepoConfig.model_validate(parsed.model_dump()) == parsed
 
 
 @pytest.mark.parametrize(
     "text, why",
     [
-        ("version: 1\nverify: {required_steps: [unit]}\n", "the inner loop is required"),
-        ("version: 2\nloops: {pr: {required_steps: [unit]}}\n", "loops.inner is required"),
-        ("version: 2\nloops: {inner: {image: i, steps: {u: t}}}\n", "loops.pr is required"),
-        (v2().replace('{unit: "' + ADDS + '"}', "{}"), "steps"),
-        (v2() + "verify: {required_steps: [unit]}\n", "version 2 has no `verify`"),
-        (v2() + "  merge: {by: person}\n", "unknown keys: merge"),
-        (v2() + "limits: {auto_fix_rounds: 1}\n", "in `loops.pr`"),
+        ("version: 1\nverify: {required_steps: [unit]}\n", "version"),
+        ("version: 2\nloops: {pr: {required_steps: [unit]}}\n", "loops.inner"),
+        ("version: 2\nloops: {inner: {image: i, steps: {u: t}}}\n", "loops.pr"),
+        (v2().replace('{unit: "' + ADDS + '"}', "{}"), "loops.inner.steps"),
+        (v2() + "  merge: {by: person}\n", "loops.merge"),
+        (v2() + "verify: {required_steps: [unit]}\n", "verify"),
+        (v2() + "limits: {auto_fix_rounds: 1}\n", "limits.auto_fix_rounds"),
         (v2() + "agents:\n  review: {enabled: false}\n", "agents.review.enabled"),
-        (v2() + "inner: {image: i, steps: {u: t}}\n", "unknown key `inner`"),
     ],
 )
 def test_rejects(text, why):

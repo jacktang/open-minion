@@ -29,13 +29,13 @@ def prepare(task: TaskInput) -> Prepared:
     shutil.rmtree(path, ignore_errors=True)
     checkout.clone(repo_url(task.repo), path, base_sha, branch, gh.token(task.repo))
     repo_config = config.load(path, base_sha, default)
-    if task.mode == "change" and (problem := ci.LocalDocker(repo_config.inner).problem()):
+    if task.mode == "change" and (problem := ci.LocalDocker(repo_config.loops.inner).problem()):
         raise config.ConfigError(f"the inner loop cannot run: {problem}")
     if task.local:
-        provider = ci.LocalDocker(repo_config.inner)
+        provider = ci.LocalDocker(repo_config.loops.inner)
     else:
-        provider = ci.provider(repo_config.verify.provider, gh)
-    if problem := provider.preflight(path, base_sha, repo_config.verify):
+        provider = ci.provider(repo_config.loops.pr.provider, gh)
+    if problem := provider.preflight(path, base_sha, repo_config.loops.pr):
         raise config.ConfigError(f"{problem} on {default}")
     config.check_models(repo_config)
     rules, record = team.load(path, base_sha, repo_config, team_fetcher(gh))

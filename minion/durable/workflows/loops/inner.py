@@ -18,7 +18,7 @@ class InnerLoop:
     name = "inner"
 
     async def run(self, run: Steps, task: TaskInput, prepared: Prepared) -> LoopResult:
-        limit = prepared.config.inner.auto_fix_rounds
+        limit = prepared.config.loops.inner.auto_fix_rounds
         used = 0
         base: VerifyResult | None = None  # asked for only once a check fails
         sandbox_failed = False

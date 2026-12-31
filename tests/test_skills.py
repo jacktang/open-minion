@@ -35,7 +35,7 @@ def test_what_each_agent_is_offered():
         CONFIG + "defaults: false\nagents:\n  code: {skills: ['minion:write-tests']}\n"
     )
     assert off.skills_for("code") == ["minion:write-tests"] and off.skills_for("plan") == []
-    assert parsed.active_roles() == ["plan", "investigate", "code"]
+    assert parsed.active_roles() == ["plan", "investigate", "code", "review"]
 
 
 @pytest.mark.parametrize(
@@ -103,7 +103,7 @@ def test_local_team_and_default_skills_reach_the_agent(tmp_path, monkeypatch):
 
 
 def test_severity_meanings_do_not_depend_on_a_skill(tmp_path, monkeypatch):
-    agents = "agents:\n  review: {enabled: true, without: ['minion:code-review']}\n"
+    agents = "agents:\n  review: {without: ['minion:code-review']}\n"
     fake = make_repo(tmp_path, monkeypatch, config=CONFIG + agents)
     scripted.seen.clear()
 
