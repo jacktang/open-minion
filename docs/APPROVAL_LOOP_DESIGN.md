@@ -5,7 +5,7 @@
 
 The approval loop records the decision on a Minion pull request: who approved it, for which commit, and what happened next. **A person decides.** Minion does not approve, merge or mark a PR ready, and the loop makes no model calls.
 
-It also labels each commit **low risk** or **needs a person**. The label changes nothing yet. It collects the evidence needed before any automatic approval is considered.
+It also labels each commit **green lane** (low risk, after Uber's name) or **needs a person**. The label changes nothing yet. It collects the evidence needed before any automatic approval is considered.
 
 ## 1. Where it runs
 
@@ -59,19 +59,19 @@ An approval alone does not end the loop, because it can still be withdrawn or go
 
 The loop only observes. To enforce approval, protect the main branch on GitHub: require one approval, and dismiss stale approvals.
 
-## 4. Risk label
+## 4. Green lane
 
-A commit is **low risk** only if every rule holds. The rules are code, with no model judgement.
+A commit is in the **green lane** only if every rule holds. The rules are code, with no model judgement.
 
 | Rule | Source |
 |---|---|
-| Every changed file matches `low_risk.paths` | `factory.yaml` |
-| Added plus removed lines are at most `low_risk.max_lines` | `factory.yaml` |
+| Every changed file matches `green_lane.paths` | `factory.yaml` |
+| Added plus removed lines are at most `green_lane.max_lines` | `factory.yaml` |
 | No flagged file changed (tests, build or agent settings) | `scm/paths.py`, as today |
 | CI passed on this commit | CI provider |
 | The review loop passed on this commit, with no open high or medium finding | Task record |
 
-So a commit pushed after review (by a person, or `minion address`) is never low risk until review covers it. Flagged files override `paths`: listing `tests/**` has no effect.
+So a commit pushed after review (by a person, or `minion address`) is never in the green lane until review covers it. Flagged files override `paths`: listing `tests/**` has no effect.
 
 The label and the reasons go in one PR comment per commit. With no `paths`, the default, everything needs a person and no comment is posted.
 
@@ -84,8 +84,8 @@ loops:
   approval:                 # optional; these are the defaults, apart from `paths`
     by: person              # the only value
     max_days: 14
-    low_risk:
-      paths: []             # e.g. ["docs/**", "*.md"]; empty: nothing is low risk
+    green_lane:
+      paths: []             # e.g. ["docs/**", "*.md"]; empty: nothing is in the green lane
       max_lines: 50
 ```
 
@@ -102,20 +102,20 @@ minion stats             # adds: approval rate, time to approval, label against 
 
 ## 7. Before automatic approval
 
-Out of scope here, and a separate decision. The evidence to ask for, from [Roadmap stage 5](ROADMAP.md): at least 100 labelled PRs, none labelled low risk that a person rejected or had to revert. This design records rejections. It does not detect reverts; the merge loop would.
+Out of scope here, and a separate decision. The evidence to ask for, from [Roadmap stage 5](ROADMAP.md): at least 100 labelled PRs, none labelled green lane that a person rejected or had to revert. This design records rejections. It does not detect reverts; the merge loop would.
 
 ## 8. Order of work
 
 | # | Step |
 |---|---|
 | 1 | `ApprovalWorkflow` and the loop: reviews, merge and close, `status` |
-| 2 | Risk label, its comment, and `stats` |
+| 2 | Green lane label, its comment, and `stats` |
 | 3 | README: GitHub App and branch protection |
 
-Tests use the fake GitHub, with short poll intervals: approval, stale approval, changes requested, merge without approval, close, expiry, and each risk rule.
+Tests use the fake GitHub, with short poll intervals: approval, stale approval, changes requested, merge without approval, close, expiry, and each green lane rule.
 
 ## 9. Decisions needed
 
 1. **Identity.** Set up a GitHub App, or live with "merged without approval" on a personal token? Proposed: App.
-2. **Risk label now or later?** Proposed: now, as step 2, because the evidence takes a long time to collect.
+2. **Green lane label now or later?** Proposed: now, as step 2, because the evidence takes a long time to collect.
 3. **Changes requested.** Should the loop start `minion address` by itself? Proposed: not yet. It would spend money without anyone asking.
