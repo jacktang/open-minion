@@ -59,7 +59,7 @@ The fix **reuses the delivery loops**, as Uber reuses its self-healing CI. It is
 | 2. **inner** and **pr** loops | The code agent fixes; `auto_fix` repeats until CI is green, within `auto_fix_rounds` |
 | 3. **review** loop | A second agent checks the fix |
 | 4. Draft PR | `Fix main: #N title`. The **approval** loop records the person's decision |
-| 5. Fall back | No green fix within `fix_minutes` or the budget: open the draft revert instead |
+| 5. Fall back | No green fix within `repair.max_minutes` or the budget: open the draft revert instead |
 
 Rules, from slide 16:
 
@@ -80,7 +80,7 @@ No plan approval: nobody is asked before the attempt, and nothing lands without 
 | Started by | The workflow's `push` trigger | Minion, with `workflow_dispatch` |
 | Example on the demo | `format`, `unit`, `build` | `sim` |
 
-- One full run at a time. When it ends, the next covers **everything merged since**, no sooner than `every_minutes` after the last.
+- One full run at a time. When it ends, the next covers **everything merged since**, no sooner than `full.every_minutes` after the last.
 - **With `full` set, verified means quick and full both passed.**
 - A full failure is bisected like a quick one, by dispatching the workflow on `minion/bisect/<sha>`, then repaired by §4.
 
@@ -91,10 +91,10 @@ Minion does not press merge, but it can hold a PR back. It posts a commit status
 | Case | Status |
 |---|---|
 | Main is broken | **Held**, except the repair PR and PRs labelled `minion:fix-main` |
-| Peak hours, and the PR changes more than `large_lines` | **Held** until the peak ends |
+| Peak hours, and the PR changes more than `gate.peak.large_lines` | **Held** until the peak ends |
 | Otherwise | Passes |
 
-- Opt-in, with `gate`. It needs the GitHub App permission **Commit statuses: write**.
+- Opt-in, with a `gate` block. It needs the GitHub App permission **Commit statuses: write**.
 - A new PR waits up to one poll for its status.
 - **If the worker or the watch stops, new PRs stay held.** An admin can bypass the rule. `minion watch --stop` first sets every open status to pass.
 - With a merge queue, the status must also be posted on the queue's commits.
@@ -103,25 +103,81 @@ Minion does not press merge, but it can hold a PR back. It posts a commit status
 
 ## 7. Configuration
 
+Everything is under `loops.merge` in `factory.yaml`, and all of it is optional. One block for each job of the loop:
+
+| Block | Job | Left out |
+|---|---|---|
+| `quick` | Check every push to main (§2) | Uses the pr loop's workflow and steps |
+| `full` | Check main in batches (§5) | No full checks |
+| `repair` | What to do about a broken main (§4) | Auto-fix, then revert |
+| `gate` | Hold PRs (§6) | Nothing is held |
+
+### 7.1 All keys
+
 ```yaml
 loops:
-  merge:                       # optional
-    by: person                 # the only value
-    max_minutes: 60
-    workflow:                  # quick checks; default: loops.pr.workflow
-    steps:                     # default: loops.pr.steps
-    verified_branch:           # e.g. verified; empty: record only
-    on_break: fix              # comment | revert | fix (revert if the fix fails)
-    fix_minutes: 30
-    full:                      # optional
-      workflow: minion-full.yml
+  merge:
+    by: person                      # who merges; the only value
+    verified_branch: ""             # e.g. verified; empty: record the commit only
+
+    quick:                          # every push to main
+      workflow: minion-verify.yml   # default: loops.pr.workflow
+      steps: [format, unit, build]  # default: loops.pr.steps
+      max_minutes: 60               # no result by then: "not checked"
+
+    full:                           # in batches, on the head of main
+      workflow: minion-full.yml     # must accept workflow_dispatch
       steps: [sim]
-      every_minutes: 60
-    gate:                      # optional
-      peak: "09:00-12:00"      # weekdays
-      timezone: Asia/Shanghai
-      large_lines: 500
+      every_minutes: 60             # least time between two runs
+      max_minutes: 90
+
+    repair:
+      on_break: fix                 # comment | revert | fix (revert if the fix fails)
+      auto_fix_rounds: 2            # more tries after the agent's first fix
+      max_minutes: 30               # then revert
+
+    gate:                           # a required status on PRs; `{}` holds while main is broken
+      peak:                         # optional: also hold very large PRs at these times
+        days: [mon, tue, wed, thu, fri]
+        hours: ["09:00-12:00"]
+        timezone: Asia/Shanghai     # default: UTC
+        large_lines: 500            # changed lines, added and removed
 ```
+
+`max_minutes` and `auto_fix_rounds` mean what they mean in the other loops.
+
+### 7.2 What it does not repeat
+
+A repair goes through `loops.inner`, `loops.pr` and `loops.review` as they are, with the agents in `agents`. Only `repair.auto_fix_rounds` and `repair.max_minutes` replace the pr loop's. Its cost limit is `budget.task_usd`.
+
+### 7.3 For the demo
+
+The simulator is the slow step, so it moves to full checks:
+
+```yaml
+loops:
+  merge:
+    quick:
+      steps: [format, unit, build]
+    full:
+      workflow: minion-full.yml     # new: builds, then runs the simulator
+      steps: [sim]
+      every_minutes: 30
+    repair:
+      on_break: fix
+    gate: {}
+```
+
+PRs still run all of `loops.pr.steps`, the simulator included. With no `merge` block at all, the demo keeps working: every step runs on each push to main, and a break is fixed or reverted.
+
+### 7.4 Rejected when the file is read
+
+- An unknown key.
+- `full` without `workflow` and `steps`, or with the same workflow as `quick`.
+- `verified_branch` naming the default branch or a `minion/` branch.
+- A `peak` without `hours` and `large_lines`, or an unknown `timezone`.
+
+As for every loop, the merge loop reads the file from the head of main, so a change takes effect once merged.
 
 ## 8. Commands and numbers
 
@@ -158,7 +214,7 @@ The first version is for GitHub Actions.
 
 Proposed answers, for review:
 
-1. **Fix first, then revert.** Reverting first heals main sooner and costs nothing, but undoes work that a small fix would keep. `on_break: revert` remains for teams that want that.
+1. **Fix first, then revert.** Reverting first heals main sooner and costs nothing, but undoes work that a small fix would keep. `repair.on_break: revert` remains for teams that want that.
 2. **`fix` is the default**, including for PRs that people wrote. It spends model money without being asked, within the task budget.
 3. **Minion still does not merge repairs.** Main stays broken until a person merges.
 4. **The gate is opt-in**, because a stopped worker then blocks merging.
@@ -166,7 +222,7 @@ Proposed answers, for review:
 ## 12. As built (steps 1 and 2)
 
 - The config is read from the head of the default branch at each look.
-- `on_break` takes `comment` or `revert`, and defaults to `revert`. `fix`, `fix_minutes`, `full` and `gate` are rejected until built.
+- The keys are still flat: `workflow`, `steps`, `max_minutes`, `verified_branch` and `on_break` (`comment` or `revert`, default `revert`). §7 replaces them, with no compatibility code, as the project is pre-beta.
 - A cancelled run is "not checked", including one that hit the job's time limit.
 - A run that succeeds without a required step counts as not checked.
 - Reverts are seen only while the repository is watched, from the newest 100 commits.
