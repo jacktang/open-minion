@@ -24,10 +24,10 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 |---|---|---|
 | inner, pr, review | Minion | |
 | approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
-| merge | A person merges; the loop keeps main healthy and prepares reverts | Auto-fix, full checks and a merge gate ([design](MERGE_LOOP_DESIGN.md)) |
+| merge | A person merges; the loop keeps main healthy and prepares reverts | Minion merges queued PRs in batches ([design](MERGE_LOOP_DESIGN.md)) |
 | beta, experiment | A person records the outcome | Once there is a deployed service |
 
-**Minion still only opens draft PRs and never merges.** A loop that a person does keeps that rule. Letting Minion approve or merge is a separate decision.
+**Minion still only opens draft PRs and never approves.** Today it never merges either. The [merge queue](MERGE_LOOP_DESIGN.md), proposed and opt-in, would merge PRs that a person approved and queued.
 
 ## 2. Code
 
