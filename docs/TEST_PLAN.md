@@ -2,6 +2,17 @@
 
 Manual tests on [`jacktang/open-minion-demo`](https://github.com/jacktang/open-minion-demo), with a real model, real GitHub and real Docker. The automated tests use stand-ins for all three, so **none of the expectations below has been observed yet**. They come from the code. Where reality differs, record it.
 
+## Who merges: you
+
+**Minion never approves or merges a pull request.** No loop does. A task ends with a draft PR and `state: COMPLETED`, and the PR waits for you.
+
+| Loop | Watches | Acts | You |
+|---|---|---|---|
+| Approval | The open PR | Records approvals, and comments on the green lane if set | Mark it ready, approve, merge |
+| Merge | `main`, after a merge | Records its health. On a break, comments and drafts a revert | Approve and merge the revert |
+
+The merge loop is named for what happens after a merge. `already watched` means it is watching `main`, not that it will merge an open PR.
+
 ## 0. Setup
 
 ### 0.1 Machine and keys
@@ -225,7 +236,7 @@ uv run minion status $T
 
 | # | Do | Expect in `status` |
 |---|---|---|
-| 4.1 | Nothing | `approval: waiting (sha)` |
+| 4.1 | Nothing | `approval: waiting (sha)`. It stays so, and the PR stays open, until you act |
 | 4.2 | `gh pr review N -R $DEMO --approve` | `approval: approved by YOU (sha)` |
 | 4.3 | Push a commit to the branch (below) | `approval: waiting (NEW sha)`: the old approval no longer counts |
 | 4.4 | `gh pr review N -R $DEMO --request-changes -b "test"` | `approval: changes requested (sha)` |
@@ -294,7 +305,7 @@ verified: abc1234  head: abc1234
 as of ... UTC
 ```
 
-`verified` and `head` are the newest commit of `main`.
+`verified` and `head` are the newest commit of `main`. An open PR does not change them: nothing here happens until you merge.
 
 ### 5.1 A merge that breaks `main`
 
