@@ -134,6 +134,8 @@ uv run minion cancel TASK_ID
 uv run minion list
 ```
 
+To test the loops one by one, with expected results, follow the [test plan](docs/TEST_PLAN.md).
+
 ### Run the demo's checks by hand
 
 This needs no Minion, token or model. It is useful for checking a `minion/...` branch yourself. Run it in the `open-minion-demo` folder.
