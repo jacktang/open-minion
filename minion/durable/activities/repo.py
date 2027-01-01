@@ -4,13 +4,12 @@ import shutil
 from pathlib import Path
 
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
 from ... import ci
 from ...factory import config, team
 from ...schema import Commit, Diff, Prepared, TaskInput
 from ...scm import checkout
-from .common import blocking, github, repo_url, task_dir, team_fetcher
+from .common import blocked, blocking, github, repo_url, task_dir, team_fetcher
 
 DIFF_CHARS = 60_000
 
@@ -21,7 +20,7 @@ def prepare(task: TaskInput) -> Prepared:
     gh = github()
     issue = gh.issue(task.repo, task.issue)
     if "pull_request" in issue:
-        raise ApplicationError("that is a pull request", type="Blocked", non_retryable=True)
+        raise blocked("that is a pull request")
     default = gh.default_branch(task.repo)
     base_sha = gh.branch_sha(task.repo, default)
     branch = f"minion/{task.task_id}"

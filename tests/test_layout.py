@@ -10,12 +10,13 @@ ALLOWED = {
     "schema": set(),
     "settings": set(),
     "store": set(),
+    "progress": set(),
     "scm": {"schema"},
     "factory": {"schema", "scm"},
     "ci": {"schema", "scm"},
     "agents": {"schema", "settings", "factory"},
     "durable": {"schema", "settings", "store", "scm", "factory", "ci", "agents"},
-    "cli": {"schema", "settings", "store", "scm", "durable"},
+    "cli": {"schema", "settings", "store", "progress", "scm", "durable"},
 }
 
 

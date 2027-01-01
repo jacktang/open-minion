@@ -5,14 +5,13 @@ import re
 import shutil
 
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
 
 from ... import ci
 from ...factory import config, team
 from ...schema import AddressInput, Comment, Followup, Prepared, ReviewFinding, TaskInput
 from ...scm import checkout, pr_text
 from ...scm.github import GitHub
-from .common import blocking, github, provider_name, repo_url, task_dir, team_fetcher
+from .common import blocked, blocking, github, provider_name, repo_url, task_dir, team_fetcher
 from .repo import DIFF_CHARS
 
 COMMENT_CHARS = 4_000
@@ -87,7 +86,7 @@ def prepare_followup(task: AddressInput) -> Followup:
     source = (found["head"].get("repo") or {}).get("full_name")
     if found["state"] != "open" or not branch.startswith("minion/") or source != task.repo:
         message = "not an open pull request from a minion/ branch of this repository"
-        raise ApplicationError(message, type="Blocked", non_retryable=True)
+        raise blocked(message)
     default = found["base"]["ref"]
     base_sha = gh.branch_sha(task.repo, default)
     head_sha = found["head"]["sha"]

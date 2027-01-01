@@ -105,7 +105,7 @@ It prints a task ID. With `--plan`, the task waits for you:
 ```bash
 uv run minion plan TASK_ID        # read the plan
 uv run minion approve TASK_ID     # or: minion reject TASK_ID --reason "..."
-uv run minion status TASK_ID      # state, checks, cost and the PR link
+uv run minion status TASK_ID      # state, progress and durations, checks, cost and the PR link
 uv run minion logs TASK_ID        # every step, including each loop
 uv run minion findings TASK_ID    # what the review agent found
 uv run minion bill --issue 5      # model cost; also --pr, --repo, --month 2027-01
@@ -191,6 +191,7 @@ Minion still needs GitHub for the issue, the branch and the pull request.
 | `the image ... is not on the worker` | Build it (step 4) |
 | `the inner loop is required` | The repository's `factory.yaml` has no inner loop. It is read from the default branch, so merge the change there |
 | `Permission ... denied`, or 403 on push | The token needs Contents: Read and write on that repository |
+| A task is `BLOCKED` or `FAILED` | It does not resume. Fix the `reason`, then `minion run` the issue again, which gives a new task ID |
 | `a task for this issue is already active` | `uv run minion list`, then `cancel` the task |
 
 ---

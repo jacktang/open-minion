@@ -16,7 +16,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError
 
-from . import settings
+from . import progress, settings
 from .store import Store
 
 app = typer.Typer(no_args_is_help=True, help="Turn a GitHub Issue into a verified draft PR.")
@@ -190,6 +190,8 @@ def status(task_id: str) -> None:
     for key in ("id", "state", "reason", "issue_url", "base_sha", "pr_url"):
         if task[key]:
             typer.echo(f"{key}: {task[key]}")
+        if key == "reason" and (advice := _next_step(task)):
+            typer.echo(advice)
     store = _store()
     cost = store.query("SELECT sum(cost_usd) AS c FROM ledger WHERE task_id = ?", [task_id])
     typer.echo(f"cost_usd: {(cost[0]['c'] or 0):.4f}")
@@ -203,10 +205,40 @@ def status(task_id: str) -> None:
             typer.echo(f"green lane: no, {a['reasons']}")
     if task["state"] not in TERMINAL:
         _warn_if_closed(task)
+    _progress(store, task)
     sql = "SELECT attempt, step, status, run_url FROM checks WHERE task_id = ? ORDER BY 1, 2"
+    checks: dict[tuple[int, str], list[str]] = {}  # one line for each run
     for c in store.query(sql, [task_id]):
-        label = "baseline" if c["attempt"] == 0 else f"attempt {c['attempt']}"
-        typer.echo(f"  {label}: {c['step']} {c['status']}  {c['run_url'] or ''}")
+        run = (c["attempt"], c["run_url"] or "")
+        checks.setdefault(run, []).append(f"{c['step']} {c['status']}")
+    if checks:
+        typer.echo("checks:")
+    for (attempt, url), steps in checks.items():
+        label = "baseline" if attempt == 0 else f"attempt {attempt}"
+        typer.echo(f"  {label}: {', '.join(steps)}  {url}".rstrip())
+
+
+def _next_step(task: dict) -> str:
+    """What to do about a task that ended without its result. It never resumes."""
+    state = task["state"]
+    if state not in TERMINAL or state == "COMPLETED":
+        return ""
+    if task["mode"] == "address":
+        command = f"minion address {task['id']}"
+    else:
+        flag = " --investigate" if task["mode"] == "investigate" else ""
+        command = f"minion run {task['issue_url']}{flag}"
+    fix = "fix the cause, then " if state in ("BLOCKED", "FAILED") else ""
+    return f"ended: this task will not resume; {fix}start a new one: {command}"
+
+
+def _progress(store: Store, task: dict) -> None:
+    sql = "SELECT ts, type, payload FROM events WHERE task_id = ? ORDER BY seq"
+    events = store.query(sql, [task["id"]])
+    # The database's clock, which stamped the events.
+    now = store.query("SELECT now()::TIMESTAMP AS now")[0]["now"]
+    for line in progress.lines(events, task["mode"], now):
+        typer.echo(line)
 
 
 def _main_status(repo: str) -> None:

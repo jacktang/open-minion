@@ -1,10 +1,12 @@
 """What the activities share."""
 
+import logging
 from functools import wraps
 from pathlib import Path
 
 import httpx
-from temporalio.exceptions import ApplicationError
+from temporalio import activity
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from ... import ci, settings
 from ...factory import config
@@ -51,6 +53,15 @@ def team_fetcher(gh: GitHub):
     return fetch
 
 
+def blocked(message: str) -> ApplicationError:
+    """Something a person must change. Expected, so one line in the log and no traceback."""
+    task = f" ({activity.info().workflow_id})" if activity.in_activity() else ""
+    logging.warning("blocked%s: %s", task, message)
+    return ApplicationError(
+        message, type="Blocked", non_retryable=True, category=ApplicationErrorCategory.BENIGN
+    )
+
+
 def blocking(fn):
     """Errors that a retry cannot fix are marked non-retryable."""
 
@@ -65,12 +76,12 @@ def blocking(fn):
             checkout.NoChanges,
             checkout.PushRefused,
         ) as exc:
-            raise ApplicationError(str(exc), type="Blocked", non_retryable=True) from exc
+            raise blocked(str(exc)) from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status in (401, 403, 404, 422) and "rate limit" not in exc.response.text.lower():
                 message = f"GitHub returned {status} for {exc.request.url.path}"
-                raise ApplicationError(message, type="Blocked", non_retryable=True) from exc
+                raise blocked(message) from exc
             raise
 
     return wrapper
