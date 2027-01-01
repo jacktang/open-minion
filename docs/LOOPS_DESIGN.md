@@ -24,7 +24,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 |---|---|---|
 | inner, pr, review | Minion | |
 | approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
-| merge | A person merges; the loop watches the main branch's checks | Auto-fix of the main branch |
+| merge | A person merges; the loop keeps main healthy and prepares reverts | Agent fixes main |
 | beta, experiment | A person records the outcome | Once there is a deployed service |
 
 **Minion still only opens draft PRs and never merges.** A loop that a person does keeps that rule. Letting Minion approve or merge is a separate decision.
@@ -93,7 +93,7 @@ The engine owns what every loop needs: the order, the audit log and statistics, 
 ### Two kinds of loop
 
 - **Delivery loops** (inner, pr, review, approval) run inside a task's workflow, in the order `LoopEngine` lists. Waiting for a person uses a Temporal signal.
-- **Loops after merge** (merge, beta, experiment) outlive the task. Each is its own workflow, started when a PR is merged, so a task does not stay open for weeks.
+- **Loops after merge** (merge, beta, experiment) outlive the task. The merge loop is one workflow per repository ([design](MERGE_LOOP_DESIGN.md)); beta and experiment are one per merged change.
 
 ## 3. `factory.yaml`
 
