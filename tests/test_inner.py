@@ -95,7 +95,7 @@ def test_reads_loops():
         ("version: 2\nloops: {pr: {steps: [unit]}}\n", "loops.inner"),
         ("version: 2\nloops: {inner: {image: i, steps: {u: t}}}\n", "loops.pr"),
         (v2().replace('{unit: "' + ADDS + '"}', "{}"), "loops.inner.steps"),
-        (v2() + "  merge: {by: person}\n", "loops.merge"),
+        (v2() + "  beta: {by: person}\n", "loops.beta"),
         (v2() + "verify: {steps: [unit]}\n", "verify"),
         (v2() + "limits: {auto_fix_rounds: 1}\n", "limits.auto_fix_rounds"),
         (v2() + "agents:\n  review: {enabled: false}\n", "agents.review.enabled"),

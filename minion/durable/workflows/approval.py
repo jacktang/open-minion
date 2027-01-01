@@ -1,12 +1,14 @@
 """Waits for the decision on a pull request, apart from the task that opened it."""
 
 from temporalio import workflow
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from .loops import LoopEngine
+from .main import MainWorkflow
 from .steps import Steps
 
 with workflow.unsafe.imports_passed_through():
-    from ...schema import ApprovalInput
+    from ...schema import ApprovalInput, MainInput, MainState
 
 
 @workflow.defn
@@ -23,4 +25,20 @@ class ApprovalWorkflow(Steps):
         self.watch = watch
         engine = LoopEngine()
         result = await engine.run(self, task, watch.prepared, engine.AFTER_PUBLISH)
+        if watch.seen and watch.seen.state == "merged" and not task.local:
+            await self._watch_main(watch)
         return result.detail
+
+    async def _watch_main(self, watch: ApprovalInput) -> None:
+        """Starts the merge loop for the repository, unless it is already running."""
+        if watch.prepared.config.loops.pr.provider != "github-actions":
+            return
+        try:
+            await workflow.start_child_workflow(
+                MainWorkflow.run,
+                MainInput(state=MainState(repo=watch.task.repo)),
+                id=f"minion-main/{watch.task.repo}".lower(),
+                parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+            )
+        except WorkflowAlreadyStartedError:
+            pass

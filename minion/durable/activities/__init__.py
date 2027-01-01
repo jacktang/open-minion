@@ -2,6 +2,7 @@
 
 from .approval import observe_pr
 from .checks import cancel_checks, poll_checks, run_inner_checks
+from .merge import look_at_main
 from .pull_request import post_findings, prepare_followup, publish, reply
 from .records import (
     issue_spent,
@@ -26,6 +27,7 @@ from .repo import (
 )
 
 ALL = [
+    look_at_main,
     observe_pr,
     record_approval,
     record_task,

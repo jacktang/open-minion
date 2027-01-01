@@ -2,6 +2,7 @@
 
 from .address import AddressWorkflow
 from .approval import ApprovalWorkflow
+from .main import MainWorkflow
 from .task import TaskWorkflow
 
-__all__ = ["AddressWorkflow", "ApprovalWorkflow", "TaskWorkflow"]
+__all__ = ["AddressWorkflow", "ApprovalWorkflow", "MainWorkflow", "TaskWorkflow"]

@@ -18,6 +18,7 @@ class Settings:
     poll_seconds: float
     start_timeout_seconds: float
     approval_poll_seconds: float
+    main_poll_seconds: float
 
     @property
     def db_path(self) -> Path:
@@ -47,4 +48,5 @@ def load() -> Settings:
         poll_seconds=float(env.get("MINION_POLL_SECONDS", "20")),
         start_timeout_seconds=float(env.get("MINION_START_TIMEOUT_SECONDS", "600")),
         approval_poll_seconds=float(env.get("MINION_APPROVAL_POLL_SECONDS", "300")),
+        main_poll_seconds=float(env.get("MINION_MAIN_POLL_SECONDS", "120")),
     )

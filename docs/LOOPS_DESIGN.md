@@ -1,7 +1,7 @@
 # Design: loops
 
-**Date:** 2026-12-30 · **Status:** The inner, pr, review and approval loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
-**Related:** [Approval loop](APPROVAL_LOOP_DESIGN.md) · [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
+**Date:** 2026-12-30 · **Status:** The inner, pr, review, approval and merge loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
+**Related:** [Approval loop](APPROVAL_LOOP_DESIGN.md) · [Merge loop](MERGE_LOOP_DESIGN.md) · [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
 
@@ -15,7 +15,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 | **pr** | After the push | CI, then auto-fix, also after the PR is open | CI and auto-fix within a run. Nothing after the PR is open |
 | **review** | On the pull request | Findings, one round of fixes | Built |
 | **approval** | Before merge | Decide whether the change is safe | Built: a person decides, Minion records it. See [Approval loop](APPROVAL_LOOP_DESIGN.md) |
-| **merge** | The main branch | Keep main healthy | Not built |
+| **merge** | The main branch | Keep main healthy | Built: watch, find the culprit, draft revert. See [Merge loop](MERGE_LOOP_DESIGN.md) |
 | **beta**, **experiment**, and later ones | After merge, over days or weeks | Check the change in use | Not built |
 
 ### Who does the work
@@ -24,7 +24,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 |---|---|---|
 | inner, pr, review | Minion | |
 | approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
-| merge | A person merges; the loop watches the main branch's checks | Auto-fix of the main branch |
+| merge | A person merges; the loop keeps main healthy and prepares reverts | Agent fixes main |
 | beta, experiment | A person records the outcome | Once there is a deployed service |
 
 **Minion still only opens draft PRs and never merges.** A loop that a person does keeps that rule. Letting Minion approve or merge is a separate decision.
@@ -93,7 +93,7 @@ The engine owns what every loop needs: the order, the audit log and statistics, 
 ### Two kinds of loop
 
 - **Delivery loops** (inner, pr, review, approval) run inside a task's workflow, in the order `LoopEngine` lists. Waiting for a person uses a Temporal signal.
-- **Loops after merge** (merge, beta, experiment) outlive the task. Each is its own workflow, started when a PR is merged, so a task does not stay open for weeks.
+- **Loops after merge** (merge, beta, experiment) outlive the task. The merge loop is one workflow per repository ([design](MERGE_LOOP_DESIGN.md)); beta and experiment are one per merged change.
 
 ## 3. `factory.yaml`
 
@@ -161,7 +161,7 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 | 3 | Jenkins as a `pr` provider | Adds a provider |
 | 4 | **Built with Docker**; E2B is not. `inner` loop | Yes |
 | 5 | `pr` loop auto-fixes a check that fails after the PR is open | Yes |
-| 6 | `approval` (**built**) and `merge`, done by a person and recorded | Yes |
+| 6 | `approval` and `merge` (**built**), done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
 Step 1 is checked by the existing tests. Histories recorded before the move also replayed on the new code; they were removed afterwards, as no tasks were running.
@@ -174,7 +174,7 @@ As built:
 - The base commit is checked only once a check fails, which saves a run. If it fails too, nothing is auto-fixed and the inner loop ends as `skipped`.
 - Each loop has its own `max_minutes`. The inner loop then pushes what it has, the pr loop blocks, and the review loop leaves its findings for a person.
 - Review always runs; there is no switch to turn it off.
-- `loops` takes `inner`, `pr`, `review` and `approval`. `merge`, `beta` and `experiment` are rejected until built.
+- `loops` takes `inner`, `pr`, `review`, `approval` and `merge`. `beta` and `experiment` are rejected until built.
 - `template` is added with E2B. The runner is Docker, so there is no `MINION_RUNNER` yet.
 - `--local` stays until Jenkins replaces it.
 

@@ -182,7 +182,10 @@ def _warn_if_closed(task: dict) -> None:
 
 @app.command()
 def status(task_id: str) -> None:
-    """State, checks, cost and PR link."""
+    """A task's state, checks, cost and PR link. Or, for owner/repo, the health of main."""
+    if "/" in task_id:
+        _main_status(task_id)
+        return
     task = _task(task_id)
     for key in ("id", "state", "reason", "issue_url", "base_sha", "pr_url"):
         if task[key]:
@@ -204,6 +207,61 @@ def status(task_id: str) -> None:
     for c in store.query(sql, [task_id]):
         label = "baseline" if c["attempt"] == 0 else f"attempt {c['attempt']}"
         typer.echo(f"  {label}: {c['step']} {c['status']}  {c['run_url'] or ''}")
+
+
+def _main_status(repo: str) -> None:
+    rows = _store().query("SELECT * FROM main_health WHERE repo = ?", [repo])
+    if not rows:
+        _fail(f"{repo} has not been watched; start with `minion watch {repo}`")
+    m = rows[0]
+    typer.echo(f"{repo} {m['branch']}: {m['status']}")
+    typer.echo(f"verified: {m['verified'][:7] or 'none'}  head: {m['head'][:7]}")
+    if m["status"] == "broken":
+        typer.echo(f"failing: {m['steps']}  {m['run_url']}")
+        if m["culprit_sha"]:
+            number = f"#{m['culprit_pr']} " if m["culprit_pr"] else ""
+            typer.echo(f"culprit: {number}{m['culprit_sha'][:7]} {m['culprit_title']}")
+        if m["revert_url"]:
+            typer.echo(f"revert: {m['revert_url']}")
+    if m["note"]:
+        typer.echo(f"note: {m['note']}")
+    typer.echo(f"as of {m['updated_at']:%Y-%m-%d %H:%M} UTC")
+
+
+@app.command()
+def watch(repo: str, stop: bool = typer.Option(False, help="End the watch")) -> None:
+    """Start the merge loop on a repository (owner/name)."""
+    from temporalio.service import RPCError
+
+    from .durable.worker import connect
+    from .durable.workflows import MainWorkflow
+    from .schema import MainInput, MainState
+
+    if repo.count("/") != 1:
+        _fail("give the repository as owner/name")
+    config = settings.load()
+    workflow_id = f"minion-main/{repo}".lower()
+
+    async def go() -> None:
+        client = await connect(config)
+        if stop:
+            await client.get_workflow_handle(workflow_id).cancel()
+            return
+        await client.start_workflow(
+            MainWorkflow.run,
+            MainInput(state=MainState(repo=repo)),
+            id=workflow_id,
+            task_queue=config.task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        )
+
+    try:
+        asyncio.run(go())
+    except WorkflowAlreadyStartedError:
+        _fail(f"{repo} is already watched")
+    except RPCError as exc:
+        _fail(f"{repo} is not watched: {exc}")
+    typer.echo(f"{'stopped watching' if stop else 'watching'} {repo}")
 
 
 @app.command()
@@ -349,6 +407,7 @@ def stats() -> None:
     cost = total[0]["c"] if total and total[0]["c"] else 0
     typer.echo(f"total cost_usd: {cost:.4f}")
     _approval_stats(store)
+    _main_stats(store)
     prs = store.query("SELECT DISTINCT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")
     if not prs:
         return
@@ -364,6 +423,31 @@ def stats() -> None:
     if merged:
         typer.echo(f"cost per merged PR: {cost / merged:.4f} (reverts are not detected)")
     _review_stats(store, gh, prs)
+
+
+def _main_stats(store: Store) -> None:
+    """Breaks and reverts on the branches watched, also among green lane changes."""
+    landed = store.query("SELECT * FROM landed")
+    if not landed:
+        return
+    breaks = store.query("SELECT * FROM breaks")
+    reverted = sum(bool(x["reverted"]) for x in landed)
+    typer.echo(
+        f"main: {len(breaks)} breaks in {len(landed)} merges"
+        f" ({100 * len(breaks) / len(landed):.1f} per 100), {reverted} reverted"
+    )
+    if hours := [
+        (b["healed_at"] - b["found_at"]).total_seconds() / 3600 for b in breaks if b["healed_at"]
+    ]:
+        typer.echo(f"hours main was broken: {sum(hours):.1f}")
+    green = {
+        (a["repo"], int(a["pr_url"].rstrip("/").split("/")[-1]))
+        for a in store.query("SELECT repo, pr_url FROM approvals WHERE green_lane")
+    }
+    if green:
+        broke = sum((b["repo"], b["pr"]) in green for b in breaks)
+        back = sum((x["repo"], x["pr"]) in green and bool(x["reverted"]) for x in landed)
+        typer.echo(f"green lane: {broke} broke main, {back} reverted")
 
 
 def _approval_stats(store: Store) -> None:

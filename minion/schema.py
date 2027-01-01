@@ -201,6 +201,17 @@ class ApprovalLoopConfig(Strict):
     green_lane: GreenLane = GreenLane()
 
 
+class MergeLoopConfig(Strict):
+    """Keeps the default branch healthy. People merge."""
+
+    by: Literal["person"] = "person"
+    max_minutes: float = Field(default=60, gt=0)  # then a commit counts as not checked
+    workflow: str | None = None  # default: loops.pr.workflow
+    steps: list[str] = []  # default: loops.pr.steps
+    verified_branch: str = ""  # moved to the last commit that passed; "": record only
+    on_break: Literal["comment", "revert"] = "revert"  # revert: a draft PR, never merged
+
+
 class Loops(Strict):
     """The loops every change goes through. `agents` says who does the work."""
 
@@ -208,6 +219,7 @@ class Loops(Strict):
     pr: PrLoopConfig
     review: ReviewLoopConfig = ReviewLoopConfig()
     approval: ApprovalLoopConfig = ApprovalLoopConfig()
+    merge: MergeLoopConfig = MergeLoopConfig()
 
 
 class RepoConfig(Strict):
@@ -327,6 +339,51 @@ class ApprovalInput(BaseModel):
     changes_requested: bool = False  # ever
     polls_per_run: int = 500
     resumed: bool = False
+
+
+class Suspect(BaseModel):
+    """One pull request on the default branch, or a commit pushed without one."""
+
+    pr: int | None
+    sha: str  # its newest commit
+    shas: list[str]  # all of them, newest first
+    title: str = ""
+    author: str = ""
+
+
+class Landed(BaseModel):
+    pr: int | None
+    sha: str
+
+
+class MainState(BaseModel):
+    """What the merge loop knows about a repository's default branch."""
+
+    repo: str
+    branch: str = ""
+    status: Literal["unknown", "healthy", "checking", "broken"] = "unknown"
+    note: str = ""
+    head: str = ""
+    head_since: datetime | None = None
+    verified: str = ""  # the newest commit that passed
+    failing: str = ""  # the commit that showed the breakage
+    floor: str = ""  # suspects are newer than this; default: `verified`
+    steps: list[str] = []  # the failing ones
+    run_url: str = ""
+    broke_at: datetime | None = None
+    searched: bool = False  # the culprit has been looked for, found or not
+    culprit: Suspect | None = None
+    revert_url: str = ""
+    bisecting: str = ""
+    bisect_since: datetime | None = None
+    results: dict[str, list[str]] = {}  # commit to failed steps, while searching
+    landed: list[Landed] = []  # new on the branch at the last look
+    reverted: list[str] = []  # commits that a new commit says it reverts
+
+
+class MainInput(BaseModel):
+    state: MainState
+    polls_per_run: int = 500
 
 
 class Comment(BaseModel):
