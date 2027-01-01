@@ -206,16 +206,6 @@ def status(task_id: str) -> None:
     if task["state"] not in TERMINAL:
         _warn_if_closed(task)
     _progress(store, task)
-    sql = "SELECT attempt, step, status, run_url FROM checks WHERE task_id = ? ORDER BY 1, 2"
-    checks: dict[tuple[int, str], list[str]] = {}  # one line for each run
-    for c in store.query(sql, [task_id]):
-        run = (c["attempt"], c["run_url"] or "")
-        checks.setdefault(run, []).append(f"{c['step']} {c['status']}")
-    if checks:
-        typer.echo("checks:")
-    for (attempt, url), steps in checks.items():
-        label = "baseline" if attempt == 0 else f"attempt {attempt}"
-        typer.echo(f"  {label}: {', '.join(steps)}  {url}".rstrip())
 
 
 def _next_step(task: dict) -> str:
@@ -237,7 +227,16 @@ def _progress(store: Store, task: dict) -> None:
     events = store.query(sql, [task["id"]])
     # The database's clock, which stamped the events.
     now = store.query("SELECT now()::TIMESTAMP AS now")[0]["now"]
-    for line in progress.lines(events, task["mode"], now):
+    sql = "SELECT attempt, step, status, run_url FROM checks WHERE task_id = ? ORDER BY 1, 2"
+    runs: dict[int, dict[str, list[str]]] = {}
+    for c in store.query(sql, [task["id"]]):
+        urls = runs.setdefault(c["attempt"], {})
+        urls.setdefault(c["run_url"] or "", []).append(f"{c['step']} {c['status']}")
+    checks = {
+        attempt: "; ".join(f"{', '.join(steps)}  {url}".rstrip() for url, steps in urls.items())
+        for attempt, urls in runs.items()
+    }
+    for line in progress.lines(events, task["mode"], now, checks):
         typer.echo(line)
 
 

@@ -34,11 +34,11 @@ RUNNING = [
     (290, "APPROVED", None),
     (290, "EXECUTING", None),
     (350, "LOOP_STARTED", {"loop": "inner"}),
-    (351, "CHECKING", None),
+    (351, "CHECKING", {"attempt": "1"}),
     (370, "AUTO_FIXING", None),
     (400, "LOOP_ENDED", ended("inner", "passed", 1)),
     (400, "LOOP_STARTED", {"loop": "pr"}),
-    (401, "VERIFYING", None),
+    (401, "VERIFYING", {"attempt": "2"}),
 ]
 
 
@@ -57,6 +57,17 @@ def test_a_running_task_shows_what_ran_and_what_is_ahead():
     ]
 
 
+def test_each_loop_lists_its_steps_with_their_checks():
+    checks = {0: "unit PASS  base", 1: "inner:unit FAIL  docker", 9: "unit PASS  old"}
+    out = progress.lines(events(*RUNNING), "change", START + timedelta(seconds=521), checks)
+    rows = [" ".join(line.split()) for line in out]
+    at = rows.index("inner loop passed 50s 1 auto-fix round")
+    assert rows[at + 1 : at + 3] == ["checks 19s inner:unit FAIL docker", "auto-fix 30s"]
+    assert out[at + 1].startswith("    checks") and out[at].startswith("  inner loop")
+    assert rows[rows.index("baseline done 3m 10s") + 1] == "CI unit PASS base"
+    assert rows[-2:] == ["checks:", "attempt 9: unit PASS old"]  # no step claims it
+
+
 def test_the_approval_loop_runs_on_after_the_task():
     done = events(
         (0, "PREPARING", None),
@@ -71,13 +82,14 @@ def test_the_approval_loop_runs_on_after_the_task():
         ["prepare", "done", "5s"],
         ["publish", "done", "2s"],
         ["approval", "loop", "waiting", "1h", "59m"],
+        ["waiting", "1h", "59m"],
     ]
     done += events(
         (60, "APPROVAL", {"status": "merged"}),
         (60, "LOOP_ENDED", ended("approval", "passed")),
     )
     out = progress.lines(done, "change", START + timedelta(hours=2))
-    assert out[-1].split() == ["approval", "loop", "merged", "53s"]
+    assert out[-3].split() == ["approval", "loop", "merged", "53s"]
 
 
 def test_a_task_that_stops_marks_where():
@@ -90,7 +102,8 @@ def test_a_task_that_stops_marks_where():
     ]
     # Cancelled inside a loop, which never reports its end.
     stopped = events(*RUNNING, (500, "CANCELLED", None))
-    assert progress.lines(stopped, "change", START)[-1].split()[:3] == ["pr", "loop", "cancelled"]
+    out = progress.lines(stopped, "change", START)
+    assert ["pr", "loop", "cancelled"] in [line.split()[:3] for line in out]
 
 
 def test_status_says_a_blocked_task_is_over_and_the_log_has_no_traceback(

@@ -186,6 +186,7 @@ class Steps(PydanticAIWorkflow):
         # The files passed before, so verifying them may run past the deadline.
         self.deadline = max(self.deadline, workflow.now() + timedelta(seconds=self.start_timeout))
         self.attempt += 1
+        await self._enter("VERIFYING", attempt=str(self.attempt))
         try:
             check = await self._checks(task, prepared, sha, self.attempt)
             problem = "" if check.state == "passed" else f"checks failed: {check.run_url}"

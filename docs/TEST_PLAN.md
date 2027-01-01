@@ -86,18 +86,19 @@ elapsed: 14m 05s
 progress:
   prepare        done     12s
   baseline       done     3m 10s
+    CI                             build PASS, format PASS, sim PASS, unit PASS  https://github.com/...
   plan           done     40s
   plan approval  done     1m 00s
   code           done     1m 12s
   inner loop     passed   1m 02s
+    checks                20s      inner:format PASS, inner:unit PASS  local Docker, image open-minion-demo-verify
   pr loop        passed   5m 04s
+    CI                    5m 00s   build PASS, format PASS, sim PASS, unit PASS  https://github.com/...
   review loop    passed   35s
+    review                30s
   publish        done     8s
   approval loop  waiting  20m 00s
-checks:
-  baseline: build PASS, format PASS, sim PASS, unit PASS  https://github.com/.../actions/runs/...
-  attempt 1: inner:format PASS, inner:unit PASS  local Docker, image open-minion-demo-verify
-  attempt 2: build PASS, format PASS, sim PASS, unit PASS  https://github.com/...
+    waiting               20m 00s
 ```
 
 While it runs, the current phase shows `running` and what it is doing, such as `VERIFYING`, and the phases ahead show `pending`. A loop that auto-fixed adds `N auto-fix rounds`, and the numbers after `attempt` grow.
@@ -112,7 +113,7 @@ uv run minion logs $T | grep -E "LOOP_|PUSHED|CHECKING|AUTO_FIXING"
 |---|---|
 | `LOOP_STARTED ... loop=inner` comes before the first push of the change | Nothing unchecked reaches CI |
 | `LOOP_ENDED ... loop=inner outcome=passed` | |
-| `inner:format` and `inner:unit` results in `status` | It ran in Docker, not in CI |
+| `inner:format` and `inner:unit` results under `inner loop` in `status` | It ran in Docker, not in CI |
 | If it auto-fixed: `auto_fix_rounds=1` or `2`, and the PR notes say `Inner loop: passed after ...` | |
 
 A still-failing inner loop ends `outcome=failed` and pushes anyway: CI decides. Whether the model makes a mistake to fix is chance, so auto-fix cannot be forced here.
