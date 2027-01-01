@@ -5,7 +5,7 @@
 
 The merge loop keeps the main branch healthy while many changes land: it knows the last good commit, finds the change that broke main, and prepares the repair.
 
-**Designed for** a team of about 10 people and about 20 merges a day, with repositories in a GitHub organization. **People merge.** Minion never merges, and never adds a PR to a merge queue.
+**Designed for** a team of about 10 people and about 20 merges a day, with repositories in a GitHub organization. **The default branch is protected and takes changes only through pull requests. People merge.** Minion never merges, and never adds a PR to a merge queue.
 
 ## 1. One workflow per repository
 
@@ -15,7 +15,7 @@ MainWorkflow   merge, ID minion-main/<repo>, runs as long as the repository is w
 
 Health belongs to the branch, not to one PR. With 20 merges a day, CI runs overlap, get cancelled or cover several changes, and one watcher per PR could not tell which change is at fault.
 
-- It watches **every commit on the default branch**, from Minion or from a person.
+- It watches **every pull request merged into the default branch**, whether Minion or a person wrote it.
 - Started by `minion watch <owner/repo>`, or by the approval loop at the first merge it sees.
 - One worker poll per repository, every 2 minutes, continuing as a new run as history grows.
 - Its config is `factory.yaml` at the head of main.
@@ -36,13 +36,15 @@ With `verified_branch` set, Minion moves that branch to the verified commit, fas
 
 ## 3. Finding the change
 
-The suspects are the commits between verified and the first known failure.
+The suspects are the PRs merged between verified and the first known failure. A PR is one suspect, even when a rebase merge adds several commits: the loop checks only the last commit of each.
 
 - **One suspect:** that is the change.
-- **Several**, because runs were cancelled or covered a batch: bisect. Push a branch `minion/bisect/<sha>` at the middle commit, which runs the existing `minion/**` CI, and delete it afterwards. About 4 runs for 16 suspects.
+- **Several**, because runs were cancelled or covered a batch: bisect. Push a branch `minion/bisect/<sha>` at the middle PR's merge commit, which runs the existing `minion/**` CI, and delete it afterwards. About 4 runs for 16 suspects.
 - **Nothing verified yet:** report that main is failing, and accuse no one.
 
-The result is a comment on the culprit's PR, and `minion status <owner/repo>` shows it. While main is broken, later changes are not accused again for the same failing step.
+The result is a comment on the culprit PR, and `minion status <owner/repo>` shows it. While main is broken, later changes are not accused again for the same failing step.
+
+If someone with bypass rights pushes straight to main, that commit is a suspect too. The loop names it and its author, and opens no revert.
 
 ## 4. Queue
 
@@ -59,7 +61,7 @@ Merge queues need an [organization-owned repository](https://docs.github.com/en/
 
 | Step | What happens | Model cost |
 |---|---|---|
-| Revert | A draft PR that reverts the culprit, for a person to merge | none |
+| Revert | A draft PR that reverts the culprit PR, approved and merged by people like any other | none |
 | Fix (opt-in) | The code agent tries to fix forward, in a draft PR, within the task and issue budgets | yes |
 
 Only one repair PR is open per breakage. If the revert does not apply cleanly, or the culprit changed `.github/` or `.minion/`, the loop only comments.
