@@ -120,6 +120,8 @@ The task then goes through these steps:
 5. Minion opens a draft pull request. The task is now complete.
 6. **Approval loop:** you review, approve and merge. Minion records who approved which commit, and never approves or merges. `minion status TASK_ID` shows it.
 
+7. **Merge loop:** Minion watches the checks on `main`. If a merge broke them, it comments on that PR and opens a draft revert. `minion status owner/repo` shows where `main` stands.
+
 To enforce approval, protect `main` on GitHub: require one approval, and dismiss stale approvals.
 
 To follow CI, open the repository's **Actions** tab. The `build` and `sim` steps first download the simulator image, so they take much longer than the inner loop.
@@ -265,6 +267,10 @@ loops:                            # when each check runs, in this order
     green_lane:                   # labels low-risk commits; approves nothing
       paths: ["docs/**", "*.md"]  # none by default
       max_lines: 50
+  merge:                          # optional: watches main
+    max_minutes: 60               # then a commit counts as not checked
+    verified_branch: verified     # none by default: moved to the last commit that passed
+    on_break: revert              # comment | revert (a draft PR)
 
 budget:                           # model cost only, not CI minutes
   task_usd: 5                     # one run
@@ -280,6 +286,14 @@ The inner loop's failures are auto-fixed for up to its `auto_fix_rounds`. The ch
 `plan`, `investigate` and `code` take `model` and `skills`. `test` also takes `enabled` and `paths`. `review` takes `model` and `skills`; its `fix` and `rules_dir` are in `loops.review`. An agent with no model anywhere uses the worker's `MINION_MODEL`.
 
 **Approval and the green lane.** An approval counts only from a person with write access, on the current head commit, while nobody with write access asks for changes. With `green_lane.paths` set, each commit gets a comment: **green lane** or **needs a person**, with the reasons. Green lane needs every changed file in `paths`, at most `max_lines` changed lines, no test, build or agent settings changed, CI passed, and a review that covered the commit and left nothing above low open. It is read with the task's config. The worker checks the pull request every 5 minutes (`MINION_APPROVAL_POLL_SECONDS`), then every 30 after a day, so it must be running to record anything.
+
+**Keeping main healthy.** The first merge the approval loop sees starts one watch per repository; `minion watch owner/repo` starts it by hand, and `--stop` ends it. It watches every merged PR, not only Minion's. A failing run is rerun once before it counts. If several PRs are suspects, because runs were cancelled, Minion bisects them by pushing temporary `minion/bisect/…` branches. It never pushes to `main`. Your repository needs:
+
+- CI on pushes to `main`, not cancelled by the next push: `cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`.
+- CI on `minion/**` branches, as above, for bisecting and for the revert PR.
+- With GitHub's merge queue (organization repositories only), `merge_group` in the workflow's triggers.
+
+Only GitHub Actions is watched. The worker looks every 2 minutes (`MINION_MAIN_POLL_SECONDS`).
 
 **Cost.** Each model run is a row on the worker's ledger, with its issue, task, loop, agent and model. The budgets are checked against it before every agent run. `minion bill` reads it, and each pull request shows its task's cost. The ledger is the file `MINION_HOME/minion.duckdb`, so each worker counts only its own spending.
 

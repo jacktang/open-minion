@@ -46,6 +46,10 @@ loops:
     green_lane:                   # labels low-risk commits; approves nothing
       paths: ["docs/**", "*.md"]  # [] labels nothing
       max_lines: 50
+  merge:                          # watches main after merges; people merge
+    max_minutes: 60               # then a commit counts as not checked
+    # verified_branch: verified   # move this branch to the last commit that passed
+    on_break: revert              # comment | revert (a draft PR, never merged)
 
 budget:                           # model cost
   task_usd: 5                     # one run

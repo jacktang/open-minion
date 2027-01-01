@@ -2,12 +2,13 @@
 name: minion-verify
 on:
   push:
-    branches: ["minion/**"]
+    branches: [main, "minion/**"]   # main: watched by the merge loop
 permissions:
   contents: read
 concurrency:
   group: minion-${{ github.ref }}
-  cancel-in-progress: true
+  # Not on main: the next merge must not cancel the check of this one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   verify:
     runs-on: ubuntu-latest

@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS approvals (
     approved_by VARCHAR, merged_by VARCHAR, closed_by VARCHAR, ci VARCHAR, green_lane BOOLEAN,
     reasons VARCHAR, changes_requested BOOLEAN, opened_at TIMESTAMP, approved_at TIMESTAMP,
     updated_at TIMESTAMP);
+CREATE TABLE IF NOT EXISTS main_health (
+    repo VARCHAR PRIMARY KEY, branch VARCHAR, status VARCHAR, note VARCHAR, head VARCHAR,
+    verified VARCHAR, steps VARCHAR, run_url VARCHAR, culprit_pr BIGINT, culprit_sha VARCHAR,
+    culprit_title VARCHAR, revert_url VARCHAR, updated_at TIMESTAMP);
+CREATE TABLE IF NOT EXISTS landed (
+    repo VARCHAR, sha VARCHAR, pr BIGINT, reverted BOOLEAN, ts TIMESTAMP,
+    PRIMARY KEY (repo, sha));
+CREATE TABLE IF NOT EXISTS breaks (
+    repo VARCHAR, sha VARCHAR, pr BIGINT, steps VARCHAR, found_at TIMESTAMP,
+    healed_at TIMESTAMP, revert_url VARCHAR, PRIMARY KEY (repo, sha));
 """
 
 _write_lock = threading.Lock()
@@ -152,3 +162,40 @@ class Store:
                 datetime.now(UTC).replace(tzinfo=None),
             ],
         )
+
+    def main(self, s) -> None:
+        """The merge loop's latest look, and what it adds to the history."""
+        now = datetime.now(UTC).replace(tzinfo=None)
+        c = s.culprit
+        self.write(
+            "INSERT OR REPLACE INTO main_health VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                *[s.repo, s.branch, s.status, s.note, s.head, s.verified, ", ".join(s.steps)],
+                s.run_url,
+                *([c.pr, c.sha, c.title] if c else [None, None, None]),
+                *[s.revert_url, now],
+            ],
+        )
+        for x in s.landed:
+            self.write(
+                "INSERT OR IGNORE INTO landed VALUES (?, ?, ?, false, ?)",
+                [s.repo, x.sha, x.pr, now],
+            )
+        for sha in s.reverted:
+            self.write(
+                "UPDATE landed SET reverted = true WHERE repo = ? AND sha = ?", [s.repo, sha]
+            )
+        if s.status == "healthy":
+            self.write(
+                "UPDATE breaks SET healed_at = ? WHERE repo = ? AND healed_at IS NULL",
+                [now, s.repo],
+            )
+        elif s.status == "broken" and s.searched and s.failing:
+            self.write(
+                "INSERT INTO breaks VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT DO NOTHING",
+                [
+                    *[s.repo, s.failing, c.pr if c else None, ", ".join(s.steps)],
+                    s.broke_at.astimezone(UTC).replace(tzinfo=None),
+                    s.revert_url,
+                ],
+            )

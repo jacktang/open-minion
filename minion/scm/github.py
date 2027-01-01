@@ -1,5 +1,6 @@
 """The few GitHub REST calls the worker needs."""
 
+import base64
 import os
 import time
 from pathlib import Path
@@ -131,6 +132,68 @@ class GitHub:
 
     def post(self, repo: str, path: str, data: dict) -> None:
         self._request(repo, "POST", path, json=data)
+
+    def file(self, repo: str, path: str, ref: str) -> str | None:
+        try:
+            found = self._request(repo, "GET", f"/contents/{path}", params={"ref": ref}).json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        return base64.b64decode(found["content"]).decode(errors="replace")
+
+    def commits(self, repo: str, sha: str) -> list[dict]:
+        """The newest 100 commits reachable from `sha`."""
+        params = {"sha": sha, "per_page": 100}
+        return self._request(repo, "GET", "/commits", params=params).json()
+
+    def commit_pulls(self, repo: str, sha: str) -> list[dict]:
+        return self._request(repo, "GET", f"/commits/{sha}/pulls").json()
+
+    def sha_runs(self, repo: str, workflow: str, sha: str) -> list[dict]:
+        """Runs of a commit on any branch and event."""
+        params = {"head_sha": sha, "per_page": 30}
+        path = f"/actions/workflows/{workflow}/runs"
+        return self._request(repo, "GET", path, params=params).json()["workflow_runs"]
+
+    def rerun_failed(self, repo: str, run_id: int) -> None:
+        self._request(repo, "POST", f"/actions/runs/{run_id}/rerun-failed-jobs")
+
+    def create_branch(self, repo: str, branch: str, sha: str) -> None:
+        """Safe to retry: a branch already at `sha` is fine."""
+        data = {"ref": f"refs/heads/{branch}", "sha": sha}
+        try:
+            self._request(repo, "POST", "/git/refs", json=data)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 422 or self.branch_sha(repo, branch) != sha:
+                raise
+
+    def delete_branch(self, repo: str, branch: str) -> None:
+        if not branch.startswith("minion/"):
+            raise ValueError(f"refusing to delete outside minion/: {branch}")
+        try:
+            self._request(repo, "DELETE", f"/git/refs/heads/{branch}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 422):  # already gone
+                raise
+
+    def move_branch(self, repo: str, branch: str, sha: str) -> None:
+        """Fast-forwards `branch` to `sha`, creating it if it is missing."""
+        try:
+            data = {"sha": sha, "force": False}
+            self._request(repo, "PATCH", f"/git/refs/heads/{branch}", json=data)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 422):
+                raise
+            if "does not exist" not in exc.response.text and exc.response.status_code != 404:
+                raise
+            self.create_branch(repo, branch, sha)
+
+    def comment(self, repo: str, number: int, marker: str, body: str) -> None:
+        """One PR comment per marker. Safe to retry."""
+        path = f"/issues/{number}/comments"
+        if not any(marker in (c.get("body") or "") for c in self.pages(repo, path)):
+            self.post(repo, path, {"body": f"{body}\n\n{marker}"})
 
     def pages(self, repo: str, path: str) -> list[dict]:
         found: list[dict] = []

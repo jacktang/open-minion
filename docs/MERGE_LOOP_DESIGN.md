@@ -1,6 +1,6 @@
 # Design: the merge loop
 
-**Date:** 2027-01-01 · **Status:** Proposed, not built
+**Date:** 2027-01-01 · **Status:** Steps 1 to 3 built, not yet tried on GitHub. Step 4 is not built
 **Related:** [Loops](LOOPS_DESIGN.md) · [Approval loop](APPROVAL_LOOP_DESIGN.md) · [Uber notes, slide 20](uber_factory_engineering_portcon_2026_full_notes.md)
 
 The merge loop keeps the main branch healthy while many changes land: it knows the last good commit, finds the change that broke main, and prepares the repair.
@@ -19,7 +19,7 @@ Health belongs to the branch, not to one PR. With 20 merges a day, CI runs overl
 - Started by `minion watch <owner/repo>`, or by the approval loop at the first merge it sees.
 - One worker poll per repository, every 2 minutes, continuing as a new run as history grows.
 - Its config is `factory.yaml` at the head of main.
-- It is the first loop in `LoopEngine.AFTER_MERGE`. This changes [Loops §2](LOOPS_DESIGN.md), which gives each merged PR its own workflow.
+- It is `MainWorkflow`, outside `LoopEngine`: a loop there works on one task, and this one works on a branch.
 
 ## 2. Verified main
 
@@ -83,9 +83,7 @@ loops:
     workflow:                 # default: loops.pr.workflow
     steps:                    # default: loops.pr.steps
     verified_branch:          # e.g. verified; empty: record only
-    on_break: revert          # comment | revert | fix
-    full:                     # {workflow, steps, every_minutes}; none by default
-    large_lines:              # none by default
+    on_break: revert          # comment | revert
 ```
 
 ## 8. Commands and numbers
@@ -117,8 +115,19 @@ Breaks and reverts are also counted for green lane changes, which is the evidenc
 
 The first version is for GitHub Actions. Cloudflare builds on main deploy to production and need testing against a real account.
 
-## 11. Decisions needed
+## 11. Decisions
 
-1. **Push bisect and verified branches?** Both are writes outside a task's own branch, though never to main. Proposed: yes; `verified_branch` is off until set.
-2. **Open revert PRs without being asked?** Proposed: yes. A draft revert costs no model money and nothing merges by itself.
-3. **Where to test the queue?** Steps 1 and 2 work on your current repositories. Step 3 needs one in an organization.
+Settled as proposed:
+
+1. Minion pushes `minion/bisect/…` branches and, when set, `verified_branch`. Never the default branch.
+2. Revert PRs open without being asked, as drafts.
+3. The merge queue has yet to be tried, on a repository in an organization.
+
+## 12. As built
+
+- The config is read from the head of the default branch at each look.
+- `on_break` takes `comment` or `revert`. `fix`, `full` and `large_lines` (step 4) are rejected until built.
+- A cancelled run is "not checked", including one that hit the job's time limit.
+- A run that succeeds without a required step counts as not checked, since the step name is probably wrong.
+- Reverts are seen only while the repository is watched, from the newest 100 commits.
+- Looking further back than 50 commits for a culprit is not done.
