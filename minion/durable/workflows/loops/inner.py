@@ -25,7 +25,7 @@ class InnerLoop:
 
         async def check(sha: str) -> VerifyResult:
             nonlocal base, sandbox_failed
-            await run._enter("CHECKING")
+            await run._enter("CHECKING", attempt=str(run.attempt))
             result = await run._inner_checks(prepared, sha)
             # Named apart from the CI's steps, which share the records.
             steps = [Check(step=f"inner:{c.step}", status=c.status) for c in result.checks]

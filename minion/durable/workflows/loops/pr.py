@@ -26,7 +26,7 @@ async def until_green(
     """
 
     async def ci(sha: str) -> VerifyResult:
-        await run._enter("VERIFYING")
+        await run._enter("VERIFYING", attempt=str(run.attempt))
         return await run._checks(task, prepared, sha, run.attempt)
 
     def spend() -> bool:

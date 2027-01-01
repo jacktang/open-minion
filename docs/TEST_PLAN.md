@@ -73,7 +73,7 @@ uv run minion status $T       # repeat until state: COMPLETED
 
 States on the way: `PREPARING`, `BASELINE`, `PLANNING`, `AWAITING_APPROVAL`, `APPROVED`, `EXECUTING`, `CHECKING`, `VERIFYING`, `REVIEWING`, `PUBLISHING`, `COMPLETED`. `AUTO_FIXING` appears when a check fails or a finding is fixed.
 
-Expected at the end:
+Expected at the end (durations will differ):
 
 ```text
 state: COMPLETED
@@ -82,14 +82,26 @@ pr_url: https://github.com/jacktang/open-minion-demo/pull/N
 cost_usd: ...                                  (above 0)
 approval: waiting (sha)
 green lane: no, no paths are enrolled
-  baseline: build PASS  https://github.com/.../actions/runs/...
-  baseline: format PASS ...                    (also sim and unit)
-  attempt 1: inner:format PASS  local Docker, image open-minion-demo-verify
-  attempt 1: inner:unit PASS  local Docker, image open-minion-demo-verify
-  attempt 2: build PASS  https://github.com/...   (also format, sim, unit)
+elapsed: 14m 05s
+progress:
+  prepare        done     12s
+  baseline       done     3m 10s
+    CI                             build PASS, format PASS, sim PASS, unit PASS  https://github.com/...
+  plan           done     40s
+  plan approval  done     1m 00s
+  code           done     1m 12s
+  inner loop     passed   1m 02s
+    checks                20s      inner:format PASS, inner:unit PASS  local Docker, image open-minion-demo-verify
+  pr loop        passed   5m 04s
+    CI                    5m 00s   build PASS, format PASS, sim PASS, unit PASS  https://github.com/...
+  review loop    passed   35s
+    review                30s
+  publish        done     8s
+  approval loop  waiting  20m 00s
+    waiting               20m 00s
 ```
 
-The numbers after `attempt` grow with each auto-fix.
+While it runs, the current phase shows `running` and what it is doing, such as `VERIFYING`, and the phases ahead show `pending`. A loop that auto-fixed adds `N auto-fix rounds`, and the numbers after `attempt` grow.
 
 ### 1.1 Inner loop
 
@@ -101,7 +113,7 @@ uv run minion logs $T | grep -E "LOOP_|PUSHED|CHECKING|AUTO_FIXING"
 |---|---|
 | `LOOP_STARTED ... loop=inner` comes before the first push of the change | Nothing unchecked reaches CI |
 | `LOOP_ENDED ... loop=inner outcome=passed` | |
-| `inner:format` and `inner:unit` rows in `status` | It ran in Docker, not in CI |
+| `inner:format` and `inner:unit` results under `inner loop` in `status` | It ran in Docker, not in CI |
 | If it auto-fixed: `auto_fix_rounds=1` or `2`, and the PR notes say `Inner loop: passed after ...` | |
 
 A still-failing inner loop ends `outcome=failed` and pushes anyway: CI decides. Whether the model makes a mistake to fix is chance, so auto-fix cannot be forced here.
@@ -158,7 +170,7 @@ uv run minion run https://github.com/$DEMO/issues/6
 uv run minion status TASK_ID
 ```
 
-Expect `state: BLOCKED`, `reason: the inner loop cannot run: the Docker daemon is not running`, `cost_usd: 0.0000`, and no branch left behind. Start Docker again.
+Expect `state: BLOCKED`, `reason: the inner loop cannot run: the Docker daemon is not running`, `cost_usd: 0.0000`, and no branch left behind. `status` also says `ended: this task will not resume; ...` with the command to start a new one, and shows `prepare  blocked`. The worker logs one `blocked (...)` line and no traceback. Start Docker again.
 
 ### 2.2 Reject a plan 💰 (planning only)
 
