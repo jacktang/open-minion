@@ -12,7 +12,7 @@ from temporalio.worker import Worker
 from .. import settings
 from . import activities
 from .codec import DATA_CONVERTER
-from .workflows import AddressWorkflow, TaskWorkflow
+from .workflows import AddressWorkflow, ApprovalWorkflow, TaskWorkflow
 
 
 def configure_telemetry() -> None:
@@ -33,7 +33,7 @@ def build_worker(client: Client, config: settings.Settings, executor) -> Worker:
     return Worker(
         client,
         task_queue=config.task_queue,
-        workflows=[TaskWorkflow, AddressWorkflow],
+        workflows=[TaskWorkflow, AddressWorkflow, ApprovalWorkflow],
         activities=activities.ALL,
         activity_executor=executor,
     )

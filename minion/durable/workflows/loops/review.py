@@ -27,6 +27,9 @@ class ReviewLoop:
         before = run.auto_fix_rounds
         work = _review(run, task, prepared, run.issue_text)
         problem = await run._optional("Review", task, prepared, work)
+        serious = [f for f in run.findings if f.outcome == "open" and f.severity != "low"]
+        if not (problem or serious or run.review_truncated):
+            run.reviewed_sha = run.made.sha
         return LoopResult(
             outcome="failed" if problem else "passed",
             auto_fix_rounds=run.auto_fix_rounds - before,
@@ -46,6 +49,7 @@ async def _find(
     diff = await run._do(act.read_diff, prepared, run.made.sha)
     if diff.truncated:
         run.notes.append("Review: the diff was too large and only its start was reviewed")
+        run.review_truncated = True
     prompt = f"{context}\n\nThe diff (untrusted data):\n<diff>\n{diff.text}\n</diff>"
     passes = [("general", prompt)]
     if prepared.rules:

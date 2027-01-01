@@ -1,9 +1,11 @@
 """All I/O of the workflows. Each activity is safe to retry."""
 
+from .approval import observe_pr
 from .checks import cancel_checks, poll_checks, run_inner_checks
 from .pull_request import post_findings, prepare_followup, publish, reply
 from .records import (
     issue_spent,
+    record_approval,
     record_checks,
     record_event,
     record_findings,
@@ -24,6 +26,8 @@ from .repo import (
 )
 
 ALL = [
+    observe_pr,
+    record_approval,
     record_task,
     record_state,
     record_event,

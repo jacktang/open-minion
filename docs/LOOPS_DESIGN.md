@@ -1,7 +1,7 @@
 # Design: loops
 
-**Date:** 2026-12-30 · **Status:** The inner, pr and review loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
-**Related:** [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
+**Date:** 2026-12-30 · **Status:** The inner, pr, review and approval loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
+**Related:** [Approval loop](APPROVAL_LOOP_DESIGN.md) · [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
 
@@ -14,7 +14,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 | **inner** | Before the push | Cheap checks, then auto-fix | Not built |
 | **pr** | After the push | CI, then auto-fix, also after the PR is open | CI and auto-fix within a run. Nothing after the PR is open |
 | **review** | On the pull request | Findings, one round of fixes | Built |
-| **approval** | Before merge | Decide whether the change is safe | Plan approval, and a person reviews the draft PR |
+| **approval** | Before merge | Decide whether the change is safe | Built: a person decides, Minion records it. See [Approval loop](APPROVAL_LOOP_DESIGN.md) |
 | **merge** | The main branch | Keep main healthy | Not built |
 | **beta**, **experiment**, and later ones | After merge, over days or weeks | Check the change in use | Not built |
 
@@ -161,20 +161,20 @@ This is deliberately a fixed list in code, with no plugin system: the order matt
 | 3 | Jenkins as a `pr` provider | Adds a provider |
 | 4 | **Built with Docker**; E2B is not. `inner` loop | Yes |
 | 5 | `pr` loop auto-fixes a check that fails after the PR is open | Yes |
-| 6 | `approval` and `merge`, done by a person and recorded | Yes |
+| 6 | `approval` (**built**) and `merge`, done by a person and recorded | Yes |
 | 7 | `beta` and `experiment`, done by a person and recorded | Yes |
 
 Step 1 is checked by the existing tests. Histories recorded before the move also replayed on the new code; they were removed afterwards, as no tasks were running.
 
 As built:
 
-- The engine runs `inner`, `pr` and `review`. The other loops are added with their steps.
+- The engine runs `inner`, `pr` and `review` in the task, then `approval` in its own workflow. The other loops are added with their steps.
 - The test agent's step runs inside the pr loop, and the inner loop ends as `skipped` when it cannot check anything.
 - The inner loop covers the coding agent's first change. Later fixes (after CI fails, after review, added tests, `minion address`) are pushed directly.
 - The base commit is checked only once a check fails, which saves a run. If it fails too, nothing is auto-fixed and the inner loop ends as `skipped`.
 - Each loop has its own `max_minutes`. The inner loop then pushes what it has, the pr loop blocks, and the review loop leaves its findings for a person.
 - Review always runs; there is no switch to turn it off.
-- `loops` takes `inner`, `pr` and `review`. `approval`, `merge`, `beta` and `experiment` are rejected until built.
+- `loops` takes `inner`, `pr`, `review` and `approval`. `merge`, `beta` and `experiment` are rejected until built.
 - `template` is added with E2B. The runner is Docker, so there is no `MINION_RUNNER` yet.
 - `--local` stays until Jenkins replaces it.
 

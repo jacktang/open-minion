@@ -4,6 +4,7 @@ import asyncio
 import getpass
 import json
 import re
+import statistics
 import uuid
 from pathlib import Path
 
@@ -189,6 +190,14 @@ def status(task_id: str) -> None:
     store = _store()
     cost = store.query("SELECT sum(cost_usd) AS c FROM ledger WHERE task_id = ?", [task_id])
     typer.echo(f"cost_usd: {(cost[0]['c'] or 0):.4f}")
+    for a in store.query("SELECT * FROM approvals WHERE task_id = ?", [task_id]):
+        by = a["approved_by"] if a["state"] in ("approved", "merged") else ""
+        by = f" by {by}" if by else ""
+        typer.echo(f"approval: {a['state']}{by} ({a['head_sha'][:7]})")
+        if a["green_lane"]:
+            typer.echo("green lane: yes")
+        elif a["reasons"]:
+            typer.echo(f"green lane: no, {a['reasons']}")
     if task["state"] not in TERMINAL:
         _warn_if_closed(task)
     sql = "SELECT attempt, step, status, run_url FROM checks WHERE task_id = ? ORDER BY 1, 2"
@@ -339,6 +348,7 @@ def stats() -> None:
     total = store.query("SELECT sum(cost_usd) AS c FROM ledger")
     cost = total[0]["c"] if total and total[0]["c"] else 0
     typer.echo(f"total cost_usd: {cost:.4f}")
+    _approval_stats(store)
     prs = store.query("SELECT DISTINCT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")
     if not prs:
         return
@@ -354,6 +364,27 @@ def stats() -> None:
     if merged:
         typer.echo(f"cost per merged PR: {cost / merged:.4f} (reverts are not detected)")
     _review_stats(store, gh, prs)
+
+
+def _approval_stats(store: Store) -> None:
+    """Decisions, how long they took, and whether the green lane label agreed with them."""
+    rows = store.query("SELECT * FROM approvals")
+    if not rows:
+        return
+    ended = [r for r in rows if r["state"] in ("merged", "merged without approval", "rejected")]
+    approved = sum(r["state"] == "merged" for r in ended)
+    typer.echo(f"approval: {approved}/{len(ended)} decided PRs merged with an approval")
+    waits = sorted(
+        (r["approved_at"] - r["opened_at"]).total_seconds() / 3600 for r in rows if r["approved_at"]
+    )
+    if waits:
+        typer.echo(f"median hours to approval: {statistics.median(waits):.1f}")
+    green = [r for r in ended if r["green_lane"]]
+    rejected = sum(r["state"] == "rejected" for r in green)
+    changed = sum(bool(r["changes_requested"]) for r in green)
+    typer.echo(
+        f"green lane: {len(green)} decided, {rejected} rejected, {changed} had changes requested"
+    )
 
 
 def _review_stats(store: Store, gh, prs: list[dict]) -> None:

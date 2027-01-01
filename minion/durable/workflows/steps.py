@@ -19,6 +19,7 @@ with workflow.unsafe.imports_passed_through():
     from ...factory import model_rules
     from ...schema import (
         LOADED_SKILLS,
+        ApprovalInput,
         Commit,
         Plan,
         Prepared,
@@ -54,6 +55,8 @@ class Steps(PydanticAIWorkflow):
         self.state = "PREPARING"
         self.task_id = ""
         self.seq = 0
+        self.resumed = False  # a loop carried on from an earlier run of its workflow
+        self.watch: ApprovalInput | None = None
         self.cost = Decimal(0)
         self.runs = 0
         self.repo = ""
@@ -72,6 +75,8 @@ class Steps(PydanticAIWorkflow):
         self.attempt = 0
         self.notes: list[str] = []
         self.findings: list[ReviewFinding] = []
+        self.review_truncated = False
+        self.reviewed_sha = ""  # covered by review, with nothing serious left open
         self.tests: list[str] = []  # files the test role added
         self.flagged: set[str] = set()
         self.decision: tuple[bool, str, str] | None = None
@@ -110,8 +115,10 @@ class Steps(PydanticAIWorkflow):
         await self._do(act.record_state, self.task_id, self.seq, state, actor, detail)
 
     def start_loop(self, name: str, prepared: Prepared) -> None:
-        minutes = getattr(prepared.config.loops, name).max_minutes
-        self.loop, self.loop_deadline = name, workflow.now() + timedelta(minutes=minutes)
+        # The approval loop has `max_days` instead: it waits for a person.
+        minutes = getattr(getattr(prepared.config.loops, name), "max_minutes", None)
+        self.loop = name
+        self.loop_deadline = workflow.now() + timedelta(minutes=minutes) if minutes else None
 
     def end_loop(self) -> None:
         self.loop, self.loop_deadline = "", None

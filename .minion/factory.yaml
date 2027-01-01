@@ -41,6 +41,11 @@ loops:
   review:                         # the review agent, on the passing commit
     fix: [high, medium]           # [] reports only
     max_minutes: 15               # then the findings are left for a person
+  approval:                       # a person decides; Minion records it
+    max_days: 14                  # then stop watching
+    green_lane:                   # labels low-risk commits; approves nothing
+      paths: ["docs/**", "*.md"]  # [] labels nothing
+      max_lines: 50
 
 budget:                           # model cost
   task_usd: 5                     # one run
