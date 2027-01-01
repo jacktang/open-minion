@@ -1,7 +1,7 @@
 # Design: loops
 
 **Date:** 2026-12-30 · **Status:** The inner, pr, review and approval loops and `loops` in `factory.yaml` are built (inner with Docker only); the rest proposed
-**Related:** [Approval loop](APPROVAL_LOOP_DESIGN.md) · [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
+**Related:** [Approval loop](APPROVAL_LOOP_DESIGN.md) · [Merge loop](MERGE_LOOP_DESIGN.md) · [CI and inner loop](CI_AND_INNER_LOOP_DESIGN.md) · [Uber notes, part III](uber_factory_engineering_portcon_2026_full_notes.md)
 
 Open Minion follows Uber's loops and their names. Each check runs in the earliest loop that can answer it.
 
