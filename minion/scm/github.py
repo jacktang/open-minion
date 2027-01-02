@@ -4,6 +4,7 @@ import base64
 import os
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -169,7 +170,7 @@ class GitHub:
                 raise
 
     def delete_branch(self, repo: str, branch: str) -> None:
-        if not branch.startswith("minion/"):
+        if not branch.startswith(("minion/", "minion-staging/")):
             raise ValueError(f"refusing to delete outside minion/: {branch}")
         try:
             self._request(repo, "DELETE", f"/git/refs/heads/{branch}")
@@ -198,8 +199,8 @@ class GitHub:
     def pages(self, repo: str, path: str) -> list[dict]:
         found: list[dict] = []
         for page in range(1, 11):
-            params = {"per_page": 100, "page": page}
-            batch = self._request(repo, "GET", path, params=params).json()
+            url = f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}"
+            batch = self._request(repo, "GET", url).json()
             found += batch
             if len(batch) < 100:
                 break
@@ -207,3 +208,57 @@ class GitHub:
 
     def pull(self, repo: str, number: int) -> dict:
         return self._request(repo, "GET", f"/pulls/{number}").json()
+
+    def labelled(self, repo: str, label: str) -> list[int]:
+        """The open pull requests with `label`."""
+        path = f"/issues?state=open&labels={quote(label)}"
+        return sorted(x["number"] for x in self.pages(repo, path) if x.get("pull_request"))
+
+    def labelled_at(self, repo: str, number: int, label: str) -> str | None:
+        events = self.pages(repo, f"/issues/{number}/events")
+        times = [
+            e["created_at"]
+            for e in events
+            if e["event"] == "labeled" and (e.get("label") or {}).get("name") == label
+        ]
+        return max(times, default=None)
+
+    def add_label(self, repo: str, number: int, label: str) -> None:
+        self.post(repo, f"/issues/{number}/labels", {"labels": [label]})
+
+    def remove_label(self, repo: str, number: int, label: str) -> None:
+        try:
+            self._request(repo, "DELETE", f"/issues/{number}/labels/{quote(label)}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+
+    def ensure_label(self, repo: str, label: str, color: str) -> None:
+        try:
+            self.post(repo, "/labels", {"name": label, "color": color})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 422:  # it exists
+                raise
+
+    def merge_into(self, repo: str, branch: str, sha: str, message: str) -> str:
+        """Merges `sha` into `branch`. The new head of `branch`."""
+        data = {"base": branch, "head": sha, "commit_message": message}
+        made = self._request(repo, "POST", "/merges", json=data)
+        return made.json()["sha"] if made.status_code == 201 else self.branch_sha(repo, branch)
+
+    def merge_pull(self, repo: str, number: int, sha: str) -> str:
+        """Merges a pull request, only if its head is still `sha`. The merge commit."""
+        data = {"sha": sha, "merge_method": "merge"}
+        return self._request(repo, "PUT", f"/pulls/{number}/merge", json=data).json()["sha"]
+
+    def merge_commits_allowed(self, repo: str) -> bool:
+        # An empty path through `_client` gains a slash, which GitHub rejects.
+        headers = {"Accept": "application/vnd.github+json"}
+        if token := self.token(repo):
+            headers["Authorization"] = f"Bearer {token}"
+        response = httpx.get(f"{self.api}/repos/{repo}", headers=headers, timeout=30)
+        response.raise_for_status()
+        return response.json().get("allow_merge_commit", True)
+
+    def tree(self, repo: str, sha: str) -> str:
+        return self._request(repo, "GET", f"/git/commits/{sha}").json()["tree"]["sha"]

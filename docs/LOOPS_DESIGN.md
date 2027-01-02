@@ -15,7 +15,7 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 | **pr** | After the push | CI, then auto-fix, also after the PR is open | CI and auto-fix within a run. Nothing after the PR is open |
 | **review** | On the pull request | Findings, one round of fixes | Built |
 | **approval** | Before merge | Decide whether the change is safe | Built: a person decides, Minion records it. See [Approval loop](APPROVAL_LOOP_DESIGN.md) |
-| **merge** | The main branch | Keep main healthy | Built: watch, find the culprit, draft revert. See [Merge loop](MERGE_LOOP_DESIGN.md) |
+| **merge** | The main branch | Keep main healthy | Built: batch merge queue (opt-in), watch, find the culprit, draft revert. See [Merge loop](MERGE_LOOP_DESIGN.md) |
 | **beta**, **experiment**, and later ones | After merge, over days or weeks | Check the change in use | Not built |
 
 ### Who does the work
@@ -24,10 +24,10 @@ Open Minion follows Uber's loops and their names. Each check runs in the earlies
 |---|---|---|
 | inner, pr, review | Minion | |
 | approval | A person approves on GitHub; the loop records who, and which commit | Risk-gated approval |
-| merge | A person merges; the loop keeps main healthy and prepares reverts | Minion merges queued PRs in batches ([design](MERGE_LOOP_DESIGN.md)) |
+| merge | A person merges, or Minion through the opt-in queue; the loop keeps main healthy and prepares reverts | Auto-fix of a failed batch ([design](MERGE_LOOP_DESIGN.md)) |
 | beta, experiment | A person records the outcome | Once there is a deployed service |
 
-**Minion still only opens draft PRs and never approves.** Today it never merges either. The [merge queue](MERGE_LOOP_DESIGN.md), proposed and opt-in, would merge PRs that a person approved and queued.
+**Minion still only opens draft PRs and never approves.** It merges only through the opt-in [merge queue](MERGE_LOOP_DESIGN.md): PRs that a person approved and queued.
 
 ## 2. Code
 
@@ -119,7 +119,7 @@ loops:
     rules_dir: .minion/review
 
   approval: {by: person}      # the only value for now
-  merge: {by: person}
+  merge: {on_break: revert}   # with `queue`, Minion merges: see the merge loop design
   beta: {by: person}
   experiment: {by: person}
 

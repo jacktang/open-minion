@@ -1,6 +1,6 @@
 # Design: the merge loop
 
-**Date:** 2027-01-02 · **Status:** The batch queue (§2 to §4) is proposed. Watching main (§5) is built, not yet tried on GitHub
+**Date:** 2027-01-02 · **Status:** The batch queue (§2, §3) and watching main (§5) are built, not yet tried on GitHub. Auto-fix (§4) is proposed
 **Related:** [Loops](LOOPS_DESIGN.md) · [Approval loop](APPROVAL_LOOP_DESIGN.md) · [Uber notes, slide 20](uber_factory_engineering_portcon_2026_full_notes.md) · [#41](https://github.com/jacktang/open-minion/issues/41)
 
 The merge loop watches the merge queue. It takes up to `batch_size` PRs, merges them together on a test branch and **runs CI once for all of them**. If CI passes, they all land. If it fails, Minion tries to fix it, and then people review it.
@@ -47,7 +47,7 @@ Order is first labelled, first served. This covers every PR, whoever wrote it.
 |---|---|
 | 0. Quick checks | When a PR joins the queue, run them on `minion/queue/<pr>`: the head of main with that PR merged in. A second failure is auto-fixed (§4); a conflict goes back to people. Either way it cannot fail a batch |
 | 1. Collect | Start when `batch_size` PRs have passed, or the oldest has waited `max_wait_minutes` |
-| 2. Build | Branch `minion/batch/<id>` from the head of main; merge each PR into it, in queue order. A PR that conflicts leaves the queue, with a comment |
+| 2. Build | Branch `minion/batch/<id>` from the head of main; merge each PR into it, in queue order. A PR that conflicts with main leaves the queue, with a comment. One that conflicts with a PR ahead of it waits for the next batch |
 | 3. Full CI | **It runs once**, on that branch. A failed run is rerun once, to rule out a flaky test |
 | 4a. Passed | Merge the PRs in the same order, through GitHub, each pinned to the commit that was tested |
 | 4b. Failed | Auto-fix, then people (§4) |
@@ -81,7 +81,7 @@ A failure is rerun once. If it fails again, the code agent tries to fix it, up t
 
 ## 5. Watching main (built)
 
-The queue does not cover merges made by hand, or a check that only fails after landing. `MainWorkflow`, one for each repository (ID `minion-main/<repo>`), therefore also watches the head of main. The queue will run in the same workflow.
+The queue does not cover merges made by hand, or a check that only fails after landing. `MainWorkflow`, one for each repository (ID `minion-main/<repo>`), therefore also watches the head of main. The queue runs in the same workflow.
 
 A commit that a batch landed is already verified. For any other, such as a hand merge:
 
@@ -110,7 +110,7 @@ loops:
       workflow: minion-full.yml
       steps: [format, unit, build, sim]
       auto_fix_rounds: 2
-      max_minutes: 90
+      max_minutes: 180
     queue:                             # left out: people merge, and the loop only watches main
       batch_size: 5                    # PRs in one full CI
       max_wait_minutes: 30             # then test fewer
@@ -119,7 +119,7 @@ loops:
 ```
 
 - The `queue` block is the switch that lets Minion merge. It requires `full`, and `full` without it is rejected.
-- `max_minutes` is the limit for the whole stage, reruns and auto-fix included, as in the other loops. After it, a queued PR or a batch goes back to people, and a commit on main is "not checked". With 90 minutes and two fix rounds, each full CI run has to take about 20 minutes or less.
+- `max_minutes` is the limit for the whole stage, reruns and auto-fix included, as in the other loops. After it, a queued PR or a batch goes back to people, and a commit on main is "not checked". With 180 minutes and two fix rounds, each full CI run has to take about 45 minutes or less.
 - `auto_fix_rounds` applies to the queue. A break found on main is handled by `on_break`.
 - `verified_branch` must not be protected against the app, or name the default branch or a `minion/` branch.
 - `batch_size` is at least 1.
@@ -150,9 +150,9 @@ On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `merge.f
 | # | Step | State |
 |---|---|---|
 | 1 | Watch main, verified main, bisect, revert | Built |
-| 2 | Queue: quick checks, collect, build, full CI once, merge or return to people | Next |
-| 3 | Auto-fix for both stages (§4) | After step 2 |
-| 4 | `status` and `stats` for the queue | With steps 2 and 3 |
+| 2 | Queue: quick checks, collect, build, full CI once, merge or return to people | Built |
+| 3 | Auto-fix for both stages (§4) | Next |
+| 4 | `status` and `stats` for the queue | Built for the queue; auto-fix with step 3 |
 
 **Not planned for now:** auto-fix of a break found on main, holding large PRs at peak, and GitHub's `merge_group` for batches. Uber's slide 20 has the first two; they can follow once batching works.
 
@@ -163,9 +163,21 @@ On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `merge.f
 3. **A failed batch is fixed or returned as a whole.** No automatic splitting.
 4. **A fixed batch comes back as one PR** for a person to approve. The alternative, approving each PR again, cannot show a fix that belongs to several of them.
 
-## 11. As built (watching main)
+## 11. As built
 
-- `loops.merge` takes `by: person`, `max_minutes`, `workflow`, `steps`, `verified_branch` and `on_break`. The first three become `quick` in §6, with no compatibility code. `full` and `queue` are rejected until built.
+**The queue**
+
+- A failure of quick checks or full CI goes straight back to people. `auto_fix_rounds` is rejected in the config until §4 is built, and `minion:batch-fix` is not used.
+- Each test branch is built on `minion-staging/…` and then published in one push, so CI runs once for it.
+- The queue moves one step at each look (2 minutes by default), so a batch adds a few minutes to the CI time.
+- Just after one merge of a batch, GitHub can refuse the next. It is retried; if the base or the PR's head has changed, the PR stays queued and is tested again. Any other refusal returns it.
+- A PR that GitHub will not let Minion test, such as a workflow change without the `workflows` permission, is returned with GitHub's reason.
+- The queue pauses while main is `checking` too, not only `broken`.
+- Before each merge of a batch, Minion reads the PR, its reviews, its label and the head of main again. Anything changed: the rest stay queued and are tested again. A change in the instant between that read and the merge is not seen.
+- The queue merges with merge commits. It pauses if the repository does not allow them. "Require linear history" must be off.
+
+**Watching main**
+
 - A cancelled run is "not checked", including one that hit the job's time limit.
 - A run that succeeds without a required step counts as not checked.
 - Reverts are seen only while the repository is watched, from the newest 100 commits.

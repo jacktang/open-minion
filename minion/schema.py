@@ -201,15 +201,37 @@ class ApprovalLoopConfig(Strict):
     green_lane: GreenLane = GreenLane()
 
 
-class MergeLoopConfig(Strict):
-    """Keeps the default branch healthy. People merge."""
+class MergeStage(Strict):
+    """The checks of one stage of the merge loop."""
 
-    by: Literal["person"] = "person"
-    max_minutes: float = Field(default=60, gt=0)  # then a commit counts as not checked
-    workflow: str | None = None  # default: loops.pr.workflow
-    steps: list[str] = []  # default: loops.pr.steps
+    workflow: str | None = Field(default=None, pattern=r"^[\w.-]+\.ya?ml$")
+    steps: list[str] = []
+    max_minutes: float = Field(default=60, gt=0)  # no result by then: it failed
+
+
+class MergeQueueConfig(Strict):
+    """With this block, Minion merges the pull requests that people approve and queue."""
+
+    batch_size: int = Field(default=5, ge=1, le=20)  # tested and merged together
+    max_wait_minutes: float = Field(default=30, ge=0)  # then a smaller batch goes
+
+
+class MergeLoopConfig(Strict):
+    """Keeps the default branch healthy."""
+
+    quick: MergeStage = MergeStage()  # queued PRs and main; default: the pr loop's checks
+    full: MergeStage | None = None  # once for each batch
+    queue: MergeQueueConfig | None = None  # None: people merge, and main is only watched
     verified_branch: str = ""  # moved to the last commit that passed; "": record only
     on_break: Literal["comment", "revert"] = "revert"  # revert: a draft PR, never merged
+
+    @model_validator(mode="after")
+    def _queue_has_full_checks(self):
+        if self.queue and not (self.full and self.full.workflow and self.full.steps):
+            raise ValueError("`queue` needs `full` with a `workflow` and `steps`")
+        if self.full and not self.queue:
+            raise ValueError("`full` is for the `queue`")
+        return self
 
 
 class Loops(Strict):
@@ -220,6 +242,17 @@ class Loops(Strict):
     review: ReviewLoopConfig = ReviewLoopConfig()
     approval: ApprovalLoopConfig = ApprovalLoopConfig()
     merge: MergeLoopConfig = MergeLoopConfig()
+
+    @model_validator(mode="after")
+    def _the_queue_can_tell_its_checks_apart(self):
+        merge = self.merge
+        if not merge.queue:
+            return self
+        if self.pr.provider != "github-actions":
+            raise ValueError("the merge queue is for GitHub Actions")
+        if merge.full.workflow == (merge.quick.workflow or self.pr.workflow):
+            raise ValueError("`full.workflow` must differ from the quick checks' workflow")
+        return self
 
 
 class RepoConfig(Strict):
@@ -356,6 +389,42 @@ class Landed(BaseModel):
     sha: str
 
 
+class Queued(BaseModel):
+    """A pull request with the queue label."""
+
+    pr: int
+    since: datetime  # when it was labelled
+    sha: str = ""  # the head its quick checks are about
+    title: str = ""
+    quick: Literal["waiting", "running", "passed"] = "waiting"
+    tested: str = ""  # the commit of main and this PR that the quick checks run on
+    started: datetime | None = None
+    why: str = ""  # why it cannot go on yet
+
+
+class Batch(BaseModel):
+    id: str
+    base: str  # main when the batch was built
+    sha: str  # the commit that full CI tests
+    members: list[Queued]  # in merge order
+    started: datetime
+    failed: str = ""  # why; set until every member has been given back
+
+
+class BatchResult(BaseModel):
+    id: str
+    prs: list[int]
+    outcome: Literal["merged", "failed"]
+    minutes: float = 0  # from queued to done, on average
+
+
+class QueueState(BaseModel):
+    items: list[Queued] = []  # oldest first
+    batch: Batch | None = None
+    note: str = ""
+    finished: list[BatchResult] = []  # ended at the last look
+
+
 class MainState(BaseModel):
     """What the merge loop knows about a repository's default branch."""
 
@@ -379,6 +448,8 @@ class MainState(BaseModel):
     results: dict[str, list[str]] = {}  # commit to failed steps, while searching
     landed: list[Landed] = []  # new on the branch at the last look
     reverted: list[str] = []  # commits that a new commit says it reverts
+    queue: QueueState = QueueState()
+    tested_tree: str = ""  # the files full CI passed on, for the batch that just landed
 
 
 class MainInput(BaseModel):

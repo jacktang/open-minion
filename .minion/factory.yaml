@@ -47,7 +47,11 @@ loops:
       paths: ["docs/**", "*.md"]  # [] labels nothing
       max_lines: 50
   merge:                          # watches main after merges; people merge
-    max_minutes: 60               # then a commit counts as not checked
+    quick:                        # the checks of main, and of queued PRs
+      max_minutes: 60             # then a commit counts as not checked
+    # With `full` and `queue`, Minion merges approved PRs labelled minion:queue:
+    # full: {workflow: minion-full.yml, steps: [format, unit, build]}   # once per batch
+    # queue: {batch_size: 5, max_wait_minutes: 30}
     # verified_branch: verified   # move this branch to the last commit that passed
     on_break: revert              # comment | revert (a draft PR, never merged)
 

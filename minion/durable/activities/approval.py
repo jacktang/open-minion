@@ -7,29 +7,10 @@ import httpx
 from temporalio import activity
 
 from ... import ci
-from ...schema import Approval, ApprovalInput, Observation
-from ...scm import green_lane, pr_text
+from ...schema import ApprovalInput, Observation
+from ...scm import green_lane, pr_text, reviews
 from ...scm.github import GitHub
 from .common import blocking, github, provider_name
-
-
-def _decisions(gh: GitHub, repo: str, number: int, head: str, until: str | None):
-    """Approvals of `head`, and who asks for changes: each writer's latest verdict."""
-    latest: dict[str, dict] = {}
-    for r in gh.pages(repo, f"/pulls/{number}/reviews"):
-        user = r.get("user") or {}
-        late = until and (r.get("submitted_at") or "") > until
-        if r.get("state") == "COMMENTED" or user.get("type") == "Bot" or late:
-            continue
-        latest[user.get("login", "")] = r
-    writers = {name: r for name, r in latest.items() if name and gh.can_write(repo, name)}
-    approvals = [
-        Approval(user=name, at=r.get("submitted_at") or "")
-        for name, r in writers.items()
-        if r["state"] == "APPROVED" and r.get("commit_id") == head
-    ]
-    wanted = [name for name, r in writers.items() if r["state"] == "CHANGES_REQUESTED"]
-    return approvals, wanted
 
 
 def _ci(gh: GitHub, watch: ApprovalInput, branch: str, head: str) -> str:
@@ -71,7 +52,7 @@ def observe_pr(watch: ApprovalInput) -> Observation:
     head = pull["head"]["sha"]
     merged = bool(pull.get("merged_at"))
     state = "merged" if merged else "closed" if pull["state"] == "closed" else "open"
-    approvals, wanted = _decisions(gh, repo, number, head, pull.get("merged_at"))
+    approvals, wanted = reviews.decisions(gh, repo, number, head, pull.get("merged_at"))
     seen = Observation(state=state, head_sha=head, approvals=approvals, changes_requested_by=wanted)
     if merged:
         seen.merged_by = (pull.get("merged_by") or {}).get("login", "")

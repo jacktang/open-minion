@@ -9,11 +9,11 @@ from datetime import datetime, timedelta
 
 import httpx
 
-from ..ci.github_actions import evaluate
 from ..factory import config
 from ..schema import Landed, MainState, RepoConfig, Suspect
 from ..scm import checkout, pr_text
 from ..scm.revert import CannotRevert
+from . import ci_result, merge_queue
 
 CHAIN = 50  # commits looked back over, from the head
 FIRST_LOOK = 20  # the same, before any commit is known to pass
@@ -26,49 +26,27 @@ class Look:
         merge, pr = loop.loops.merge, loop.loops.pr
         self.gh, self.state, self.now = gh, state, now
         self.config = merge
-        self.workflow = merge.workflow or pr.workflow
-        self.required = merge.steps or pr.steps
-        self.patience = timedelta(minutes=merge.max_minutes)
+        self.workflow = merge.quick.workflow or pr.workflow
+        self.required = merge.quick.steps or pr.steps
+        self.patience = timedelta(minutes=merge.quick.max_minutes)
         self.urls: dict[str, str] = {}  # the failing run of each commit
         self.rerunning = False
 
     def result(self, sha: str) -> list[str] | str:
-        """The failed steps of `sha` ([] passed), or "pending" or "none".
+        """The failed steps of `sha` ([] passed), or "pending" or "none"."""
+        branch = self.state.branch
 
-        A failure counts after one rerun, so that a flaky test accuses no one.
-        """
-        repo, branch = self.state.repo, self.state.branch
-        runs = [
-            r
-            for r in self.gh.sha_runs(repo, self.workflow, sha)
-            if r["event"] == "merge_group"
-            or (r["event"] == "push" and (r["head_branch"] == branch))
-            or (r["event"] == "push" and r["head_branch"].startswith(BISECT))
-        ]
-        if not runs:
-            return "none"
-        run = max(runs, key=lambda r: r["id"])
-        if run["status"] != "completed":
-            return "pending"
-        conclusion = run["conclusion"]
-        # Cancelled, usually by the next push: its running steps say nothing about the change.
-        if conclusion in ("cancelled", "startup_failure", "stale", "action_required"):
-            return "none"
-        checks = evaluate(self.required, self.gh.jobs(repo, run["id"]))
-        failed = [c.step for c in checks if c.status == "FAIL"]
-        if conclusion == "success":
-            # A step that did not run is a wrong name in factory.yaml, not a broken branch.
-            return [] if all(c.status == "PASS" for c in checks) else "none"
-        if run.get("run_attempt", 1) < 2:
-            try:
-                self.gh.rerun_failed(repo, run["id"])
-                self.rerunning = True
-                return "pending"
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code not in (403, 409, 422):
-                    raise
-        self.urls[sha] = run["html_url"]
-        return failed or ["(the run)"]
+        def ours(run: dict) -> bool:
+            if run["event"] == "merge_group":
+                return True
+            on = run["head_branch"]
+            return run["event"] == "push" and (on == branch or on.startswith(BISECT))
+
+        found = ci_result.of(self.gh, self.state.repo, self.workflow, self.required, sha, ours)
+        self.rerunning |= found.rerunning
+        if found.url:
+            self.urls[sha] = found.url
+        return found.value
 
     def suspects(self, chain: list[dict]) -> list[Suspect]:
         """The pull requests in `chain`, oldest first."""
@@ -230,7 +208,7 @@ def look(
     gh, state: MainState, now: datetime, revert: Callable[[MainState, Suspect], str]
 ) -> MainState:
     s = state.model_copy(deep=True)
-    s.landed, s.reverted = [], []
+    s.landed, s.reverted, s.queue.finished = [], [], []
     s.branch = gh.default_branch(s.repo)
     head = gh.branch_sha(s.repo, s.branch)
     text = gh.file(s.repo, config.CONFIG_PATH, head)
@@ -256,13 +234,19 @@ def look(
             s.reverted += _REVERTS.findall(c["commit"]["message"])
         s.head, s.head_since = head, now
 
+    # A batch that just landed left the files full CI passed on: no need to wait for a run.
+    if s.tested_tree and head != s.verified and gh.tree(s.repo, head) == s.tested_tree:
+        this.passed(head)
+        s.tested_tree = ""
     chain = first_parents(history, head, s.verified, CHAIN if s.verified else FIRST_LOOK)
     newest: list[str] | str = "none"
+    pending = False
     for i, commit in enumerate(chain):
         found = this.result(commit["sha"])
         if i == 0:
             newest = found
         if isinstance(found, str):
+            pending |= found == "pending"
             continue
         if found:
             this.failed(commit["sha"], found)
@@ -272,6 +256,8 @@ def look(
 
     if this.rerunning and s.status != "broken":
         s.status = "checking"
+    elif s.status == "checking" and not pending and isinstance(newest, str):
+        s.status = "healthy" if s.verified else "unknown"  # the rerun gave no verdict
     if s.status == "broken" and not s.searched and this.search(history):
         s.searched = True
         this.accuse(revert)
@@ -279,4 +265,5 @@ def look(
         s.note = s.note or "the newest commit was not checked"
     elif s.status == "healthy" and s.note == "the newest commit was not checked":
         s.note = ""
+    merge_queue.step(gh, s, repo_config, now)
     return s

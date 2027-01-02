@@ -256,7 +256,34 @@ def _main_status(repo: str) -> None:
             typer.echo(f"revert: {m['revert_url']}")
     if m["note"]:
         typer.echo(f"note: {m['note']}")
+    _queue_status(repo)
     typer.echo(f"as of {m['updated_at']:%Y-%m-%d %H:%M} UTC")
+
+
+def _queue_status(repo: str) -> None:
+    rows = _store().query("SELECT data FROM merge_queue WHERE repo = ?", [repo])
+    if not rows:
+        return
+    queue = json.loads(rows[0]["data"])
+    batch = queue["batch"]
+    batched = {q["pr"] for q in batch["members"]} if batch else set()
+    if batch:
+        listed = ", ".join(f"#{q['pr']}" for q in batch["members"])
+        typer.echo(f"batch {batch['id']}: {listed}  full CI on {batch['sha'][:7]}")
+    if waiting := [q for q in queue["items"] if q["pr"] not in batched]:
+        typer.echo("queue:")
+    for q in waiting:
+        state = (
+            q["why"]
+            or {
+                "waiting": "quick checks next",
+                "running": "running quick checks",
+                "passed": "ready for a batch",
+            }[q["quick"]]
+        )
+        typer.echo(f"  #{q['pr']} {q['title']}  ({state})")
+    if queue["note"]:
+        typer.echo(f"queue note: {queue['note']}")
 
 
 @app.command()
@@ -439,6 +466,7 @@ def stats() -> None:
     typer.echo(f"total cost_usd: {cost:.4f}")
     _approval_stats(store)
     _main_stats(store)
+    _queue_stats(store)
     prs = store.query("SELECT DISTINCT repo, pr_url FROM tasks WHERE pr_url IS NOT NULL")
     if not prs:
         return
@@ -454,6 +482,20 @@ def stats() -> None:
     if merged:
         typer.echo(f"cost per merged PR: {cost / merged:.4f} (reverts are not detected)")
     _review_stats(store, gh, prs)
+
+
+def _queue_stats(store: Store) -> None:
+    """What the merge queue saved: pull requests for each run of full CI."""
+    rows = store.query("SELECT * FROM batches")
+    if not rows:
+        return
+    failed = sum(r["outcome"] == "failed" for r in rows)
+    prs = sum(r["size"] for r in rows)
+    waited = sum(r["minutes"] * r["size"] for r in rows) / prs
+    typer.echo(
+        f"queue: {len(rows)} batches ({failed} failed), {prs / len(rows):.1f} PRs per batch,"
+        f" {waited:.0f} minutes queued on average"
+    )
 
 
 def _main_stats(store: Store) -> None:
