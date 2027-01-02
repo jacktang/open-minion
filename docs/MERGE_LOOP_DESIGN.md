@@ -25,7 +25,7 @@ With a 30 minute full CI and a batch of 5, the PRs cost 30 minutes of CI instead
 | CI runs for 5 queued PRs | 5, one for each PR on top of those ahead | **1** |
 | Group size setting | Only how many land at once | How many are tested together |
 | Repositories | Organization-owned | Any, including the demo |
-| A failure | The PR is dropped and the rest rebuilt | The batch goes back to people |
+| A failure | The PR is dropped and the rest rebuilt | Auto-fix, then back to people |
 
 Source: [GitHub, managing a merge queue](https://docs.github.com/pt/enterprise-server@3.21/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), the Enterprise Server edition. A repository that prefers GitHub's queue leaves `queue` out (§6).
 
