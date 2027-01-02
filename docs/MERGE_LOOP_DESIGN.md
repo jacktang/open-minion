@@ -3,7 +3,7 @@
 **Date:** 2027-01-02 · **Status:** The batch queue (§2 to §4) is proposed. Watching main (§5) is built, not yet tried on GitHub
 **Related:** [Loops](LOOPS_DESIGN.md) · [Approval loop](APPROVAL_LOOP_DESIGN.md) · [Uber notes, slide 20](uber_factory_engineering_portcon_2026_full_notes.md) · [#41](https://github.com/jacktang/open-minion/issues/41)
 
-The merge loop watches the merge queue. It takes up to `batch_size` PRs, merges them together on a test branch and **runs CI once for all of them**. If CI passes, they all land. If it fails, people review it.
+The merge loop watches the merge queue. It takes up to `batch_size` PRs, merges them together on a test branch and **runs CI once for all of them**. If CI passes, they all land. If it fails, Minion tries to fix it, and then people review it.
 
 **Designed for** a team of about 10 people and about 20 merges a day. The default branch is protected and takes changes only through pull requests.
 
@@ -45,12 +45,12 @@ Order is first labelled, first served. This covers every PR, whoever wrote it.
 
 | Step | What happens |
 |---|---|
-| 0. Quick checks | When a PR joins the queue, run them on `minion/queue/<pr>`: the head of main with that PR merged in. A conflict or a second failure sends the PR back to people (§4), before it can fail a batch |
+| 0. Quick checks | When a PR joins the queue, run them on `minion/queue/<pr>`: the head of main with that PR merged in. A second failure is auto-fixed (§4); a conflict goes back to people. Either way it cannot fail a batch |
 | 1. Collect | Start when `batch_size` PRs have passed, or the oldest has waited `max_wait_minutes` |
 | 2. Build | Branch `minion/batch/<id>` from the head of main; merge each PR into it, in queue order. A PR that conflicts leaves the queue, with a comment |
 | 3. Full CI | **It runs once**, on that branch. A failed run is rerun once, to rule out a flaky test |
 | 4a. Passed | Merge the PRs in the same order, through GitHub, each pinned to the commit that was tested |
-| 4b. Failed | §4 |
+| 4b. Failed | Auto-fix, then people (§4) |
 | 5. Tidy | Delete the branch and start the next batch |
 
 - One batch at a time.
@@ -60,16 +60,24 @@ Order is first labelled, first served. This covers every PR, whoever wrote it.
 - Merging through GitHub keeps branch protection in force: no bypass and no direct push. "Require branches to be up to date" must be off.
 - The queue pauses while main is broken.
 
-## 4. A failed batch goes to people
+## 4. A failure: auto-fix, then people
 
-- Nothing is merged.
-- Each PR in the batch gets a comment with the failing steps, the run, and the other PRs in the batch.
-- Their `minion:queue` label is replaced with `minion:batch-failed`.
-- The queue goes on with the next PRs.
+A failure is rerun once. If it fails again, the code agent tries to fix it, up to the stage's `auto_fix_rounds`. This reuses the inner loop and `auto_fix`, as the pr loop does. **A fix never lands without a person's approval.**
 
-People find the cause, fix it and queue again. Minion does not split the batch, bisect it or try to fix it.
+| | Quick checks (one PR) | Full CI (a batch) |
+|---|---|---|
+| The fix is pushed to | The PR's own branch | The batch branch |
+| Once green | The new commit needs a new approval. The label stays, so the PR then goes on | Minion opens a draft PR from the batch branch, holding all the batch's PRs and the fix |
+| What the person does | Reviews the fix commit and approves | Reviews that PR, approves it and adds `minion:queue`. It goes through the queue like any other |
+| Still failing | Back to people | Back to people |
 
-A batch of one works the same way. Larger batches save CI runs but send more PRs back on a failure.
+- When the batch fix PR lands, GitHub marks the batched PRs as merged. Until then they carry `minion:batch-fix`.
+- The queue does not wait for the fix: the next batch starts. The fix PR is tested again in a later batch, as main has moved.
+- **Back to people** means: nothing is merged, each PR gets a comment with the failing steps and the run, and `minion:queue` becomes `minion:batch-failed`.
+- A push by the author cancels the fix.
+- The fix may not delete a test file or skip a test, touch `.github/` or `.minion/`, or rewrite a commit. Cancelled and infrastructure failures are never fixed.
+- Each fix has the budget of one task, `budget.task_usd`, on the ledger under the PR or the batch.
+- `auto_fix_rounds: 0` goes straight to people.
 
 ## 5. Watching main (built)
 
@@ -96,20 +104,24 @@ loops:
     quick:                             # on each queued PR, and on pushes to main
       workflow: minion-verify.yml      # default: loops.pr.workflow
       steps: [format, unit, build]     # default: loops.pr.steps
+      auto_fix_rounds: 2
       max_minutes: 30
     full:                              # once for each batch
       workflow: minion-full.yml
       steps: [format, unit, build, sim]
+      auto_fix_rounds: 2
       max_minutes: 90
     queue:                             # left out: people merge, and the loop only watches main
       batch_size: 5                    # PRs in one full CI
       max_wait_minutes: 30             # then test fewer
-    verified_branch: ""                # e.g. verified
+    verified_branch: "verified"        # default: "", which records the commit only
     on_break: revert                   # comment | revert
 ```
 
 - The `queue` block is the switch that lets Minion merge. It requires `full`, and `full` without it is rejected.
-- `max_minutes` is how long to wait for a result. After it, a queued PR or a batch has failed, and a commit on main is "not checked".
+- `max_minutes` is the limit for the whole stage, reruns and auto-fix included, as in the other loops. After it, a queued PR or a batch goes back to people, and a commit on main is "not checked". With 90 minutes and two fix rounds, each full CI run has to take about 20 minutes or less.
+- `auto_fix_rounds` applies to the queue. A break found on main is handled by `on_break`.
+- `verified_branch` must not be protected against the app, or name the default branch or a `minion/` branch.
 - `batch_size` is at least 1.
 - `by: person` is removed: the `queue` block says who merges.
 - The file is read from the head of main.
@@ -129,7 +141,7 @@ minion stats                 # batches, failed batches, PRs per CI run, time in 
 - Branch protection that requires pull requests and approvals.
 - **A quick workflow** on `minion/**` (excluding `minion/batch/**`) and main, and **a full workflow** on `minion/batch/**` only. A person writes them; agents cannot edit `.github/`.
 - The GitHub App, which already has the permissions needed: Contents and Pull requests, read and write.
-- The labels `minion:queue` and `minion:batch-failed`.
+- The labels `minion:queue`, `minion:batch-fix` and `minion:batch-failed`.
 
 On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `merge.full.steps: [format, unit, build, sim]` in a new `minion-full.yml`. The cost: a simulator failure shows up at the batch, not on the PR.
 
@@ -139,16 +151,17 @@ On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `merge.f
 |---|---|---|
 | 1 | Watch main, verified main, bisect, revert | Built |
 | 2 | Queue: quick checks, collect, build, full CI once, merge or return to people | Next |
-| 3 | `status` and `stats` for the queue | With step 2 |
+| 3 | Auto-fix for both stages (§4) | After step 2 |
+| 4 | `status` and `stats` for the queue | With steps 2 and 3 |
 
-**Not planned for now:** auto-fix, holding large PRs at peak, and GitHub's `merge_group` for batches. Uber's slide 20 has the first two; they can follow once batching works.
+**Not planned for now:** auto-fix of a break found on main, holding large PRs at peak, and GitHub's `merge_group` for batches. Uber's slide 20 has the first two; they can follow once batching works.
 
 ## 10. Decisions to confirm
 
 1. **Minion merges queued, approved PRs.** The alternative is to test the batch and leave the merge button to a person, who must then merge them all before main moves.
 2. **A label is the queue.** It works on every repository.
-3. **A failed batch returns as a whole.** No automatic splitting.
-4. **Auto-fix is dropped for now**, although #41 asks for it.
+3. **A failed batch is fixed or returned as a whole.** No automatic splitting.
+4. **A fixed batch comes back as one PR** for a person to approve. The alternative, approving each PR again, cannot show a fix that belongs to several of them.
 
 ## 11. As built (watching main)
 
