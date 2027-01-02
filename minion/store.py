@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS landed (
 CREATE TABLE IF NOT EXISTS breaks (
     repo VARCHAR, sha VARCHAR, pr BIGINT, steps VARCHAR, found_at TIMESTAMP,
     healed_at TIMESTAMP, revert_url VARCHAR, PRIMARY KEY (repo, sha));
+CREATE TABLE IF NOT EXISTS merge_queue (
+    repo VARCHAR PRIMARY KEY, data VARCHAR, updated_at TIMESTAMP);
+CREATE TABLE IF NOT EXISTS batches (
+    repo VARCHAR, id VARCHAR, prs VARCHAR, size INTEGER, outcome VARCHAR, minutes DOUBLE,
+    ts TIMESTAMP, PRIMARY KEY (repo, id, ts));
 """
 
 _write_lock = threading.Lock()
@@ -176,6 +181,16 @@ class Store:
                 *[s.revert_url, now],
             ],
         )
+        self.write(
+            "INSERT OR REPLACE INTO merge_queue VALUES (?, ?, ?)",
+            [s.repo, s.queue.model_dump_json(exclude={"finished"}), now],
+        )
+        for b in s.queue.finished:
+            prs = ", ".join(f"#{n}" for n in b.prs)
+            self.write(
+                "INSERT INTO batches VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [s.repo, b.id, prs, len(b.prs), b.outcome, b.minutes, now],
+            )
         for x in s.landed:
             self.write(
                 "INSERT OR IGNORE INTO landed VALUES (?, ?, ?, false, ?)",

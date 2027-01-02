@@ -118,7 +118,7 @@ The task then goes through these steps:
 3. **PR loop:** Minion pushes `minion/TASK_ID`, and GitHub Actions runs all four steps. Failures are auto-fixed, up to two rounds. If they still fail, the task is blocked.
 4. **Review loop:** the review agent reads the diff, and high and medium findings get one round of fixes.
 5. Minion opens a draft pull request. The task is now complete.
-6. **Approval loop:** you review, approve and merge. Minion records who approved which commit, and never approves or merges. `minion status TASK_ID` shows it.
+6. **Approval loop:** you review, approve and merge. Minion records who approved which commit, and never approves. It merges only through the [merge queue](#merge-queue), which is off by default. `minion status TASK_ID` shows it.
 
 7. **Merge loop:** Minion watches the checks on `main`. If a merge broke them, it comments on that PR and opens a draft revert. `minion status owner/repo` shows where `main` stands.
 
@@ -271,7 +271,17 @@ loops:                            # when each check runs, in this order
       paths: ["docs/**", "*.md"]  # none by default
       max_lines: 50
   merge:                          # optional: watches main
-    max_minutes: 60               # then a commit counts as not checked
+    quick:                        # checks of main and of queued PRs
+      workflow: minion-verify.yml # default: loops.pr.workflow
+      steps: [format, unit]       # default: loops.pr.steps
+      max_minutes: 60             # then a commit counts as not checked
+    # full:                       # with `queue`: once for each batch
+    #   workflow: minion-full.yml
+    #   steps: [format, unit, e2e]
+    #   max_minutes: 180
+    # queue:                      # lets Minion merge; see Merge queue below
+    #   batch_size: 5
+    #   max_wait_minutes: 30
     verified_branch: verified     # none by default: moved to the last commit that passed
     on_break: revert              # comment | revert (a draft PR)
 
@@ -301,6 +311,26 @@ Only GitHub Actions is watched. The worker looks every 2 minutes (`MINION_MAIN_P
 **Cost.** Each model run is a row on the worker's ledger, with its issue, task, loop, agent and model. The budgets are checked against it before every agent run. `minion bill` reads it, and each pull request shows its task's cost. The ledger is the file `MINION_HOME/minion.duckdb`, so each worker counts only its own spending.
 
 **Model safeguards.** The repository chooses `base_url`, so the worker sends requests only to the official Anthropic, OpenAI and DeepSeek hosts, plus hosts you list in its `.env`, such as `MINION_MODEL_HOSTS=localhost:11434`. A listed host can be given any `*_API_KEY` the repository names, so list only hosts you trust.
+
+### Merge queue
+
+With `loops.merge.full` and `loops.merge.queue` set, Minion merges pull requests in batches, running the slow CI **once per batch** ([design](docs/MERGE_LOOP_DESIGN.md)). It is off by default. It needs GitHub Actions.
+
+1. Approve the PR, then add the label **`minion:queue`**. It must target the default branch, not be a draft or from a fork, and have an approval of its newest commit from someone with write access.
+2. The quick checks run on the default branch with the PR merged in (`minion/queue/<pr>`).
+3. Once `batch_size` PRs pass, or the oldest has waited `max_wait_minutes`, Minion merges them on `minion/batch/<id>` and runs the full workflow there.
+4. If it passes, the PRs are merged in order. If it fails, or quick checks fail, each PR gets a comment and `minion:queue` becomes `minion:batch-failed`. Fix the cause and add the label again.
+
+Start it with `minion watch owner/repo`; `minion status owner/repo` shows the queue. Your repository needs:
+
+- Your quick workflow on pushes to `minion/**` except `minion/batch/**`, and to `main`:
+  `branches: [main, "minion/**", "!minion/batch/**"]`
+- A full workflow on pushes to `minion/batch/**` only.
+- Branch protection on `main` that requires pull requests and approvals, and not "Require branches to be up to date" or "Require linear history".
+- Merge commits allowed on the repository.
+- The GitHub App or token needs the `workflows` permission to merge PRs that change `.github/workflows/`. Without it, merge those by hand.
+
+Automatic fixes of failed checks are not built yet.
 
 ### Cloudflare Workers Builds
 
