@@ -13,7 +13,7 @@ The merge loop watches the merge queue. It takes up to `batch_size` PRs, merges 
 
 | | Runs | What it checks | How often |
 |---|---|---|---|
-| Quick checks | Inner and PR loops | Format, unit tests, build | Every push of every PR |
+| Quick checks | Inner and PR loops, and again in the merge loop | Format, unit tests, build | Every push, and when a PR joins the queue |
 | **Full CI** | **Merge loop** | Everything, including the slow tests | **Once per batch** |
 
 With a 30 minute full CI and a batch of 5, the PRs cost 30 minutes of CI instead of 150. So full CI must not also run on each PR, or again after each merge (§3).
@@ -45,9 +45,10 @@ Order is first labelled, first served. This covers every PR, whoever wrote it.
 
 | Step | What happens |
 |---|---|
-| 1. Collect | Start when `batch_size` PRs are eligible, or the oldest has waited `max_wait_minutes` |
+| 0. Quick checks | When a PR joins the queue, run them on `minion/queue/<pr>`: the head of main with that PR merged in. A conflict or a second failure sends the PR back to people (§4), before it can fail a batch |
+| 1. Collect | Start when `batch_size` PRs have passed, or the oldest has waited `max_wait_minutes` |
 | 2. Build | Branch `minion/batch/<id>` from the head of main; merge each PR into it, in queue order. A PR that conflicts leaves the queue, with a comment |
-| 3. Test | **Full CI runs once**, on that branch. A failed run is rerun once, to rule out a flaky test |
+| 3. Full CI | **It runs once**, on that branch. A failed run is rerun once, to rule out a flaky test |
 | 4a. Passed | Merge the PRs in the same order, through GitHub, each pinned to the commit that was tested |
 | 4b. Failed | §4 |
 | 5. Tidy | Delete the branch and start the next batch |
@@ -87,26 +88,33 @@ It is started by `minion watch <owner/repo>`, or by the approval loop at the fir
 
 ## 6. Configuration
 
+The merge loop runs both kinds of check, so both are set under `loops.merge`:
+
 ```yaml
 loops:
-  merge:                      # optional
-    queue:                    # left out: people merge, and the loop only watches main
-      batch_size: 5           # PRs tested and merged together
-      max_wait_minutes: 30    # then test fewer
-      workflow: minion-full.yml            # the full CI, once per batch
+  merge:                               # optional
+    quick:                             # on each queued PR, and on pushes to main
+      workflow: minion-verify.yml      # default: loops.pr.workflow
+      steps: [format, unit, build]     # default: loops.pr.steps
+      max_minutes: 30
+    full:                              # once for each batch
+      workflow: minion-full.yml
       steps: [format, unit, build, sim]
-      max_minutes: 90         # no result by then: the batch fails
-    workflow:                 # checks on main; default: loops.pr.workflow
-    steps:                    # default: loops.pr.steps
-    max_minutes: 60           # no result by then: "not checked"
-    verified_branch: ""       # e.g. verified
-    on_break: revert          # comment | revert
+      max_minutes: 90
+    queue:                             # left out: people merge, and the loop only watches main
+      batch_size: 5                    # PRs in one full CI
+      max_wait_minutes: 30             # then test fewer
+    verified_branch: ""                # e.g. verified
+    on_break: revert                   # comment | revert
 ```
 
-- The `queue` block is the switch that lets Minion merge.
-- `by: person` is removed: the block says who merges.
-- `batch_size` is at least 1. `queue.workflow` and `queue.steps` are required.
+- The `queue` block is the switch that lets Minion merge. It requires `full`, and `full` without it is rejected.
+- `max_minutes` is how long to wait for a result. After it, a queued PR or a batch has failed, and a commit on main is "not checked".
+- `batch_size` is at least 1.
+- `by: person` is removed: the `queue` block says who merges.
 - The file is read from the head of main.
+
+A hand merge gets only the quick checks on main. The next batch is built on top of it, so full CI covers it then.
 
 ## 7. Commands and numbers
 
@@ -119,18 +127,18 @@ minion stats                 # batches, failed batches, PRs per CI run, time in 
 ## 8. What a repository needs
 
 - Branch protection that requires pull requests and approvals.
-- **A quick workflow** on `minion/**` (not `minion/batch/**`) and main, and **a full workflow** on `minion/batch/**` only. A person writes them; agents cannot edit `.github/`.
+- **A quick workflow** on `minion/**` (excluding `minion/batch/**`) and main, and **a full workflow** on `minion/batch/**` only. A person writes them; agents cannot edit `.github/`.
 - The GitHub App, which already has the permissions needed: Contents and Pull requests, read and write.
 - The labels `minion:queue` and `minion:batch-failed`.
 
-On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `queue.steps: [format, unit, build, sim]` in a new `minion-full.yml`. The cost: a simulator failure shows up at the batch, not on the PR.
+On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `merge.full.steps: [format, unit, build, sim]` in a new `minion-full.yml`. The cost: a simulator failure shows up at the batch, not on the PR.
 
 ## 9. Order of work
 
 | # | Step | State |
 |---|---|---|
 | 1 | Watch main, verified main, bisect, revert | Built |
-| 2 | Queue: collect, build, test once, merge or return to people | Next |
+| 2 | Queue: quick checks, collect, build, full CI once, merge or return to people | Next |
 | 3 | `status` and `stats` for the queue | With step 2 |
 
 **Not planned for now:** auto-fix, holding large PRs at peak, and GitHub's `merge_group` for batches. Uber's slide 20 has the first two; they can follow once batching works.
@@ -144,7 +152,7 @@ On the demo, the split is: `loops.pr.steps: [format, unit, build]`, and `queue.s
 
 ## 11. As built (watching main)
 
-- `loops.merge` takes `by: person`, `max_minutes`, `workflow`, `steps`, `verified_branch` and `on_break`. `queue` is rejected until built.
+- `loops.merge` takes `by: person`, `max_minutes`, `workflow`, `steps`, `verified_branch` and `on_break`. The first three become `quick` in §6, with no compatibility code. `full` and `queue` are rejected until built.
 - A cancelled run is "not checked", including one that hit the job's time limit.
 - A run that succeeds without a required step counts as not checked.
 - Reverts are seen only while the repository is watched, from the newest 100 commits.
